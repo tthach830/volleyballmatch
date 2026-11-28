@@ -2920,18 +2920,22 @@ window.populateVolleyballBeachSelect = function(preferredValue = null) {
   const customList = weatherService.getCustomLocations();
   selects.forEach(sel => {
     const currentVal = preferredValue || sel.value || "Main Beach";
-    let html = weatherService.defaultBeaches
+    let html = "";
+    if (sel.id === "vb-beach-select") {
+      html += `<option value="__current_gps__">📍 Use Current Location (GPS)</option>`;
+    }
+    html += weatherService.defaultBeaches
       .map(b => `<option value="${b.value}">${b.label}</option>`)
       .join("");
     if (customList.length > 0) {
-      html += `<optgroup label="📍 Custom Locations">`;
+      html += `<optgroup label="📍 Custom & GPS Locations">`;
       html += customList
         .map(c => `<option value="${c.name}">📍 ${c.name} (${c.lat.toFixed(3)}, ${c.lon.toFixed(3)})</option>`)
         .join("");
       html += `</optgroup>`;
     }
     if (sel.id === "vb-beach-select") {
-      html += `<option value="__add_custom__">➕ Add Location (Address / ZIP / Lat,Long)...</option>`;
+      html += `<option value="__add_custom__">➕ Enter Address / ZIP / Lat,Long...</option>`;
     }
     sel.innerHTML = html;
     const allValues = [
@@ -2942,6 +2946,75 @@ window.populateVolleyballBeachSelect = function(preferredValue = null) {
   });
 
   window.renderCustomLocationChips();
+};
+
+window.useCurrentGPSLocationForWeather = function() {
+  const statusEl = document.getElementById("vb-custom-loc-status");
+  const gpsBtn = document.getElementById("vb-btn-current-gps");
+  if (!navigator.geolocation) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = "⚠️ Geolocation is not supported by this browser.";
+    }
+    return;
+  }
+
+  if (gpsBtn) {
+    gpsBtn.disabled = true;
+    gpsBtn.innerHTML = "<span>⏳</span><span>Locating...</span>";
+  }
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.style.color = "#38bdf8";
+    statusEl.textContent = "📡 Getting your current GPS coordinates...";
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      try {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const resolved = await weatherService.resolveLocationInput(`${lat}, ${lon}`, "");
+        const gpsLoc = {
+          name: resolved.name.startsWith("Coords") ? `Current Location (${lat.toFixed(3)}, ${lon.toFixed(3)})` : `Current Location • ${resolved.name.replace(/\s*\([^)]*\)$/, "")}`,
+          query: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+          lat,
+          lon
+        };
+        weatherService.addCustomLocation(gpsLoc);
+        window.populateVolleyballBeachSelect(gpsLoc.name);
+        if (statusEl) {
+          statusEl.style.color = "#4ade80";
+          statusEl.textContent = `✅ Using ${gpsLoc.name} (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+        }
+        showToast(`📍 Weather updated for ${gpsLoc.name}`);
+        window.renderVolleyballTab();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.style.color = "#f87171";
+          statusEl.textContent = `⚠️ ${err.message || "Failed to load GPS weather."}`;
+        }
+      } finally {
+        if (gpsBtn) {
+          gpsBtn.disabled = false;
+          gpsBtn.innerHTML = "<span>📍</span><span>Use Current Location</span>";
+        }
+      }
+    },
+    (err) => {
+      if (gpsBtn) {
+        gpsBtn.disabled = false;
+        gpsBtn.innerHTML = "<span>📍</span><span>Use Current Location</span>";
+      }
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = "#f87171";
+        statusEl.textContent = `⚠️ Could not access current location (${err.message || "Permission denied"}). You can type your address or ZIP code above.`;
+      }
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+  );
 };
 
 window.renderCustomLocationChips = function() {
@@ -3037,6 +3110,11 @@ window.handleAddCustomWeatherLocation = async function(event) {
 
 window.onVolleyballBeachChange = function() {
   const beachSelect = document.getElementById("vb-beach-select");
+  if (beachSelect && beachSelect.value === "__current_gps__") {
+    window.populateVolleyballBeachSelect("Main Beach");
+    window.useCurrentGPSLocationForWeather();
+    return;
+  }
   if (beachSelect && beachSelect.value === "__add_custom__") {
     window.populateVolleyballBeachSelect("Main Beach");
     window.toggleAddWeatherLocationPanel(true);

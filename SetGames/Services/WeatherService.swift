@@ -618,6 +618,35 @@ public class WeatherService: ObservableObject {
         )
     }
     
+    private let gpsHelper = GPSOneShotHelper()
+    
+    public func resolveAndAddCurrentGPSLocation() async throws -> CustomWeatherLocation {
+        let coord = try await gpsHelper.requestCurrentCoordinate()
+        let lat = coord.latitude
+        let lon = coord.longitude
+        var placeLabel = ""
+        let geocoder = CLGeocoder()
+        if let placemarks = try? await geocoder.reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lon)),
+           let top = placemarks.first {
+            let place = top.subLocality ?? top.locality ?? top.name ?? ""
+            let state = top.administrativeArea ?? ""
+            if !place.isEmpty {
+                placeLabel = state.isEmpty ? place : "\(place), \(state)"
+            }
+        }
+        let name = placeLabel.isEmpty
+            ? String(format: "Current Location (%.3f, %.3f)", lat, lon)
+            : "Current Location • \(placeLabel)"
+        let loc = CustomWeatherLocation(
+            name: name,
+            query: String(format: "%.5f, %.5f", lat, lon),
+            lat: lat,
+            lon: lon
+        )
+        addCustomLocation(loc)
+        return loc
+    }
+    
     // Coordinates for known courts/beaches + custom saved locations
     public static func coordinates(for court: String) -> (lat: Double, lon: Double) {
         let trimmed = court.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1062,4 +1091,76 @@ fileprivate struct OpenMeteoHourly: Decodable {
     let uv_index: [Double]
     let wind_speed_10m: [Double]
     let weather_code: [Int]
+}
+
+@MainActor
+fileprivate final class GPSOneShotHelper: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<CLLocationCoordinate2D, Error>?
+    
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+    
+    func requestCurrentCoordinate() async throws -> CLLocationCoordinate2D {
+        if let existing = manager.location, abs(existing.timestamp.timeIntervalSinceNow) < 120 {
+            return existing.coordinate
+        }
+        return try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            let status = manager.authorizationStatus
+            switch status {
+            case .notDetermined:
+                manager.requestWhenInUseAuthorization()
+            case .authorizedWhenInUse, .authorizedAlways:
+                manager.requestLocation()
+            case .denied, .restricted:
+                self.continuation = nil
+                cont.resume(throwing: NSError(
+                    domain: "WeatherService",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Location permission denied. Enable Location in Settings or type an address / ZIP code."]
+                ))
+            @unknown default:
+                manager.requestLocation()
+            }
+        }
+    }
+    
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            guard self.continuation != nil else { return }
+            let status = self.manager.authorizationStatus
+            if status == .authorizedWhenInUse || status == .authorizedAlways {
+                self.manager.requestLocation()
+            } else if status == .denied || status == .restricted {
+                let cont = self.continuation
+                self.continuation = nil
+                cont?.resume(throwing: NSError(
+                    domain: "WeatherService",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Location permission denied. Enable Location in Settings or type an address / ZIP code."]
+                ))
+            }
+        }
+    }
+    
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let coord = locations.last?.coordinate else { return }
+        Task { @MainActor in
+            let cont = self.continuation
+            self.continuation = nil
+            cont?.resume(returning: coord)
+        }
+    }
+    
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            let cont = self.continuation
+            self.continuation = nil
+            cont?.resume(throwing: error)
+        }
+    }
 }

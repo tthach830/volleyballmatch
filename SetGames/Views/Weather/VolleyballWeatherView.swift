@@ -14,6 +14,10 @@ public struct VolleyballWeatherView: View {
     @State private var showEmbedSheet: Bool = false
     @State private var showSmartForecastsSheet: Bool = false
     @State private var showAddLocationSheet: Bool = false
+    @State private var inlineAddressQuery: String = ""
+    @State private var isResolvingInlineLocation: Bool = false
+    @State private var inlineLocationStatusMessage: String? = nil
+    @State private var inlineLocationIsError: Bool = false
     
     // User configurable criteria (stored in UserDefaults)
     @AppStorage("vb_min_temp") private var minTemp: Int = 60
@@ -161,6 +165,14 @@ public struct VolleyballWeatherView: View {
                 HStack(spacing: 6) {
                     // Beach & Custom Location selector menu
                     Menu {
+                        Section {
+                            Button {
+                                useCurrentGPSLocation()
+                            } label: {
+                                Label("Use Current Location (GPS)", systemImage: "location.fill")
+                            }
+                        }
+                        
                         Section("🏖️ Beaches") {
                             ForEach(courts, id: \.self) { court in
                                 Button {
@@ -249,6 +261,187 @@ public struct VolleyballWeatherView: View {
                                 .stroke(Color.green.opacity(0.35), lineWidth: 1)
                         )
                     }
+                }
+            }
+            
+            // Always-Visible Current Location + Address / ZIP / Lat,Long Search Bar
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        useCurrentGPSLocation()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("Current Location")
+                                .font(.system(size: 11, weight: .heavy))
+                        }
+                        .foregroundColor(.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.green.opacity(0.15))
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.green.opacity(0.35), lineWidth: 1)
+                        )
+                    }
+                    .disabled(isResolvingInlineLocation)
+                    
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        TextField("Address, ZIP, or Lat,Long...", text: $inlineAddressQuery)
+                            .font(.system(size: 12))
+                            .foregroundColor(.white)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .onSubmit {
+                                submitInlineAddressQuery()
+                            }
+                        if !inlineAddressQuery.isEmpty {
+                            Button {
+                                inlineAddressQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color(red: 0.14, green: 0.16, blue: 0.22))
+                    .cornerRadius(10)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                    )
+                    
+                    Button {
+                        submitInlineAddressQuery()
+                    } label: {
+                        if isResolvingInlineLocation {
+                            ProgressView()
+                                .scaleEffect(0.75)
+                                .tint(.white)
+                                .frame(width: 34, height: 28)
+                        } else {
+                            Text("Go")
+                                .font(.system(size: 12, weight: .heavy))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                    .background(inlineAddressQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingInlineLocation ? Color.gray.opacity(0.35) : Color.cyan)
+                    .cornerRadius(10)
+                    .disabled(inlineAddressQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingInlineLocation)
+                }
+                
+                if let statusMsg = inlineLocationStatusMessage {
+                    Text(statusMsg)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(inlineLocationIsError ? .red : .green)
+                }
+                
+                if !weatherService.customLocations.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(weatherService.customLocations) { loc in
+                                HStack(spacing: 5) {
+                                    Button {
+                                        selectedCourt = loc.name
+                                        Task { await loadForecast() }
+                                    } label: {
+                                        Text("📍 \(loc.name)")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(selectedCourt == loc.name ? .white : .cyan)
+                                    }
+                                    Button {
+                                        let wasSelected = (selectedCourt == loc.name)
+                                        weatherService.removeCustomLocation(named: loc.name)
+                                        if wasSelected {
+                                            selectedCourt = "Main Beach"
+                                            Task { await loadForecast() }
+                                        }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .black))
+                                            .foregroundColor(.red.opacity(0.85))
+                                    }
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(selectedCourt == loc.name ? Color.cyan.opacity(0.35) : Color.cyan.opacity(0.12))
+                                .cornerRadius(999)
+                                .overlay(
+                                    Capsule()
+                                        .stroke(Color.cyan.opacity(0.35), lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+            .cornerRadius(14)
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color.cyan.opacity(0.25), lineWidth: 1)
+            )
+            .padding(.top, 4)
+        }
+    }
+    
+    private func submitInlineAddressQuery() {
+        let q = inlineAddressQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        isResolvingInlineLocation = true
+        inlineLocationStatusMessage = nil
+        Task {
+            do {
+                let loc = try await weatherService.resolveAndAddLocation(query: q, customLabel: nil)
+                await MainActor.run {
+                    isResolvingInlineLocation = false
+                    inlineAddressQuery = ""
+                    inlineLocationIsError = false
+                    inlineLocationStatusMessage = String(format: "✅ Loaded %@ (%.4f, %.4f)", loc.name, loc.lat, loc.lon)
+                    selectedCourt = loc.name
+                }
+                await loadForecast()
+            } catch {
+                await MainActor.run {
+                    isResolvingInlineLocation = false
+                    inlineLocationIsError = true
+                    inlineLocationStatusMessage = "⚠️ \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    
+    private func useCurrentGPSLocation() {
+        isResolvingInlineLocation = true
+        inlineLocationIsError = false
+        inlineLocationStatusMessage = "📡 Finding your current GPS location..."
+        Task {
+            do {
+                let loc = try await weatherService.resolveAndAddCurrentGPSLocation()
+                await MainActor.run {
+                    isResolvingInlineLocation = false
+                    inlineLocationIsError = false
+                    inlineLocationStatusMessage = String(format: "✅ Using %@ (%.4f, %.4f)", loc.name, loc.lat, loc.lon)
+                    selectedCourt = loc.name
+                }
+                await loadForecast()
+            } catch {
+                await MainActor.run {
+                    isResolvingInlineLocation = false
+                    inlineLocationIsError = true
+                    inlineLocationStatusMessage = "⚠️ \(error.localizedDescription)"
                 }
             }
         }
