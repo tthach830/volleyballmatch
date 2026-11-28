@@ -1754,21 +1754,191 @@ export const weatherService = {
   cache: {},
   inFlight: {},
 
+  defaultBeaches: [
+    { value: "Main Beach", label: "🏖️ Main Beach (Santa Cruz)" },
+    { value: "Dream Inn", label: "🏨 Dream Inn" },
+    { value: "Harbor Beach", label: "⛵ Harbor Beach" },
+    { value: "Capitola Beach", label: "🌴 Capitola Beach" },
+    { value: "Seabright Beach", label: "🌊 Seabright Beach" },
+    { value: "Manhattan Beach", label: "🏐 Manhattan Beach" },
+    { value: "Hermosa Beach", label: "🏄 Hermosa Beach" },
+    { value: "Huntington Beach", label: "🏖️ Huntington Beach" }
+  ],
+
+  getCustomLocations() {
+    try {
+      const raw = localStorage.getItem("setgames_custom_weather_locations");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  },
+
+  saveCustomLocations(list) {
+    try {
+      localStorage.setItem("setgames_custom_weather_locations", JSON.stringify(list || []));
+    } catch (_) {}
+  },
+
+  addCustomLocation(loc) {
+    if (!loc || !loc.name || typeof loc.lat !== "number" || typeof loc.lon !== "number") return;
+    const list = this.getCustomLocations().filter(
+      item => String(item.name).toLowerCase() !== String(loc.name).toLowerCase()
+    );
+    list.push({
+      name: String(loc.name).trim(),
+      query: String(loc.query || loc.name).trim(),
+      lat: Number(loc.lat),
+      lon: Number(loc.lon)
+    });
+    this.saveCustomLocations(list);
+  },
+
+  removeCustomLocation(name) {
+    const list = this.getCustomLocations().filter(
+      item => String(item.name).toLowerCase() !== String(name).toLowerCase()
+    );
+    this.saveCustomLocations(list);
+  },
+
+  parseLatLonString(str) {
+    const clean = String(str || "").trim();
+    const match = clean.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+    if (!match) return null;
+    const lat = parseFloat(match[1]);
+    const lon = parseFloat(match[2]);
+    if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon };
+  },
+
+  async resolveLocationInput(rawQuery, customLabel = "") {
+    const q = String(rawQuery || "").trim();
+    const labelClean = String(customLabel || "").trim();
+    if (!q) throw new Error("Please enter an address, ZIP code, or lat,long.");
+
+    // 1. Check direct "lat, long" coordinates
+    const directCoords = this.parseLatLonString(q);
+    if (directCoords) {
+      let resolvedName = labelClean;
+      if (!resolvedName) {
+        try {
+          const revRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${directCoords.lat}&lon=${directCoords.lon}&zoom=14`);
+          if (revRes.ok) {
+            const revData = await revRes.json();
+            const addr = revData.address || {};
+            const place = addr.beach || addr.neighbourhood || addr.suburb || addr.city || addr.town || addr.village || addr.county;
+            const state = addr.state || "";
+            if (place) {
+              resolvedName = `${place}${state ? `, ${state}` : ""} (${directCoords.lat.toFixed(3)}, ${directCoords.lon.toFixed(3)})`;
+            }
+          }
+        } catch (_) {}
+      }
+      if (!resolvedName) {
+        resolvedName = `Coords (${directCoords.lat.toFixed(4)}, ${directCoords.lon.toFixed(4)})`;
+      }
+      return { name: resolvedName, query: q, lat: directCoords.lat, lon: directCoords.lon };
+    }
+
+    // 2. Check 5-digit US ZIP code
+    const zipMatch = q.match(/^(\d{5})(?:-\d{4})?$/);
+    if (zipMatch) {
+      const zip5 = zipMatch[1];
+      try {
+        const zipRes = await fetch(`https://api.zippopotam.us/us/${zip5}`);
+        if (zipRes.ok) {
+          const zipData = await zipRes.json();
+          const place = zipData.places && zipData.places[0];
+          if (place) {
+            const lat = parseFloat(place.latitude);
+            const lon = parseFloat(place.longitude);
+            const city = place["place name"] || zip5;
+            const state = place["state abbreviation"] || "";
+            const name = labelClean || `${city}${state ? `, ${state}` : ""} (${zip5})`;
+            return { name, query: q, lat, lon };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Street address, city, beach, or ZIP via OpenStreetMap Nominatim
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`;
+      const nomRes = await fetch(nomUrl);
+      if (nomRes.ok) {
+        const nomData = await nomRes.json();
+        if (Array.isArray(nomData) && nomData.length > 0) {
+          const top = nomData[0];
+          const lat = parseFloat(top.lat);
+          const lon = parseFloat(top.lon);
+          if (!isNaN(lat) && !isNaN(lon)) {
+            const addr = top.address || {};
+            const shortPlace = addr.beach || addr.park || addr.neighbourhood || addr.city || addr.town || addr.village || (top.display_name ? top.display_name.split(",")[0] : q);
+            const state = addr.state || addr.postcode || "";
+            const defaultName = `${shortPlace}${state ? `, ${state}` : ""}`;
+            return {
+              name: labelClean || defaultName,
+              query: q,
+              lat,
+              lon
+            };
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 4. Fallback: Open-Meteo Geocoding API
+    const omUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=en&format=json`;
+    const omRes = await fetch(omUrl);
+    if (omRes.ok) {
+      const omData = await omRes.json();
+      const first = omData.results && omData.results[0];
+      if (first && typeof first.latitude === "number" && typeof first.longitude === "number") {
+        const defaultName = `${first.name}${first.admin1 ? `, ${first.admin1}` : ""}`;
+        return {
+          name: labelClean || defaultName,
+          query: q,
+          lat: first.latitude,
+          lon: first.longitude
+        };
+      }
+    }
+
+    throw new Error(`Could not find coordinates for "${q}". Try an address, 5-digit ZIP, or lat,long (e.g. 36.9631, -122.0016).`);
+  },
+
   getCoordinates(court) {
-    const clean = String(court || "").trim().toLowerCase();
-    if (clean.includes("dream")) {
+    const clean = String(court || "").trim();
+    const cleanLower = clean.toLowerCase();
+
+    // Check saved custom locations first
+    const customList = this.getCustomLocations();
+    const customMatch = customList.find(item => String(item.name).trim().toLowerCase() === cleanLower);
+    if (customMatch && typeof customMatch.lat === "number" && typeof customMatch.lon === "number") {
+      return { lat: customMatch.lat, lon: customMatch.lon };
+    }
+
+    // Check raw "lat, lon" string
+    const parsedCoords = this.parseLatLonString(clean);
+    if (parsedCoords) {
+      return parsedCoords;
+    }
+
+    if (cleanLower.includes("dream")) {
       return { lat: 36.9619, lon: -122.0248 }; // Santa Cruz Dream Inn / Cowell Beach
-    } else if (clean.includes("harbor")) {
+    } else if (cleanLower.includes("harbor")) {
       return { lat: 36.9631, lon: -122.0016 }; // Santa Cruz Harbor Beach
-    } else if (clean.includes("capitola")) {
+    } else if (cleanLower.includes("capitola")) {
       return { lat: 36.9722, lon: -121.9525 }; // Capitola Beach
-    } else if (clean.includes("4th") || clean.includes("seabright")) {
+    } else if (cleanLower.includes("4th") || cleanLower.includes("seabright")) {
       return { lat: 36.9650, lon: -122.0100 }; // 4th Ave / Seabright Beach
-    } else if (clean.includes("manhattan")) {
+    } else if (cleanLower.includes("manhattan")) {
       return { lat: 33.8837, lon: -118.4116 }; // Manhattan Beach Pier
-    } else if (clean.includes("hermosa")) {
+    } else if (cleanLower.includes("hermosa")) {
       return { lat: 33.8617, lon: -118.4011 }; // Hermosa Beach
-    } else if (clean.includes("huntington")) {
+    } else if (cleanLower.includes("huntington")) {
       return { lat: 33.6595, lon: -117.9988 }; // Huntington Beach
     }
     // Default: Main Beach, Santa Cruz
@@ -2741,7 +2911,137 @@ window.toggleVolleyballSettings = function() {
   }
 };
 
+window.populateVolleyballBeachSelect = function(preferredValue = null) {
+  const selects = [
+    document.getElementById("vb-beach-select"),
+    document.getElementById("embed-beach-select")
+  ].filter(Boolean);
+
+  const customList = weatherService.getCustomLocations();
+  selects.forEach(sel => {
+    const currentVal = preferredValue || sel.value || "Main Beach";
+    let html = weatherService.defaultBeaches
+      .map(b => `<option value="${b.value}">${b.label}</option>`)
+      .join("");
+    if (customList.length > 0) {
+      html += `<optgroup label="📍 Custom Locations">`;
+      html += customList
+        .map(c => `<option value="${c.name}">📍 ${c.name} (${c.lat.toFixed(3)}, ${c.lon.toFixed(3)})</option>`)
+        .join("");
+      html += `</optgroup>`;
+    }
+    if (sel.id === "vb-beach-select") {
+      html += `<option value="__add_custom__">➕ Add Location (Address / ZIP / Lat,Long)...</option>`;
+    }
+    sel.innerHTML = html;
+    const allValues = [
+      ...weatherService.defaultBeaches.map(b => b.value),
+      ...customList.map(c => c.name)
+    ];
+    sel.value = allValues.includes(currentVal) ? currentVal : "Main Beach";
+  });
+
+  window.renderCustomLocationChips();
+};
+
+window.renderCustomLocationChips = function() {
+  const chipsContainer = document.getElementById("vb-custom-loc-chips");
+  if (!chipsContainer) return;
+  const customList = weatherService.getCustomLocations();
+  if (customList.length === 0) {
+    chipsContainer.innerHTML = "";
+    return;
+  }
+  chipsContainer.innerHTML = customList.map(loc => {
+    const safeName = String(loc.name).replace(/'/g, "\\'");
+    return `
+      <span style="display: inline-flex; align-items: center; gap: 6px; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #e0f2fe; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;">
+        <span style="cursor: pointer;" onclick="window.selectCustomWeatherLocation('${safeName}')">📍 ${loc.name} <span style="opacity:0.65;">(${loc.lat.toFixed(2)}, ${loc.lon.toFixed(2)})</span></span>
+        <button type="button" onclick="window.deleteCustomWeatherLocation('${safeName}')" style="background: none; border: none; color: #f87171; font-weight: 900; cursor: pointer; padding: 0 2px;" title="Remove location">×</button>
+      </span>
+    `;
+  }).join("");
+};
+
+window.selectCustomWeatherLocation = function(name) {
+  window.populateVolleyballBeachSelect(name);
+  window.renderVolleyballTab();
+};
+
+window.deleteCustomWeatherLocation = function(name) {
+  weatherService.removeCustomLocation(name);
+  window.populateVolleyballBeachSelect("Main Beach");
+  window.renderVolleyballTab();
+  showToast(`Removed location "${name}"`);
+};
+
+window.toggleAddWeatherLocationPanel = function(forceState = null) {
+  const panel = document.getElementById("vb-add-location-panel");
+  if (!panel) return;
+  const isHidden = panel.style.display === "none" || !panel.style.display;
+  const nextShow = forceState !== null ? forceState : isHidden;
+  panel.style.display = nextShow ? "block" : "none";
+  if (nextShow) {
+    window.renderCustomLocationChips();
+    const input = document.getElementById("vb-custom-loc-query");
+    if (input) input.focus();
+  }
+};
+
+window.handleAddCustomWeatherLocation = async function(event) {
+  if (event) event.preventDefault();
+  const queryInput = document.getElementById("vb-custom-loc-query");
+  const labelInput = document.getElementById("vb-custom-loc-label");
+  const submitBtn = document.getElementById("vb-custom-loc-submit");
+  const statusEl = document.getElementById("vb-custom-loc-status");
+  if (!queryInput) return;
+
+  const rawQuery = queryInput.value.trim();
+  const customLabel = labelInput ? labelInput.value.trim() : "";
+  if (!rawQuery) return;
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Resolving...";
+  }
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.style.color = "#38bdf8";
+    statusEl.textContent = `🔍 Looking up coordinates for "${rawQuery}"...`;
+  }
+
+  try {
+    const resolved = await weatherService.resolveLocationInput(rawQuery, customLabel);
+    weatherService.addCustomLocation(resolved);
+    window.populateVolleyballBeachSelect(resolved.name);
+    queryInput.value = "";
+    if (labelInput) labelInput.value = "";
+    if (statusEl) {
+      statusEl.style.color = "#4ade80";
+      statusEl.textContent = `✅ Added ${resolved.name} (${resolved.lat.toFixed(4)}, ${resolved.lon.toFixed(4)})`;
+    }
+    showToast(`📍 Added weather location: ${resolved.name}`);
+    window.renderVolleyballTab();
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.color = "#f87171";
+      statusEl.textContent = `⚠️ ${err.message || "Could not resolve location."}`;
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Add & Check Weather";
+    }
+  }
+};
+
 window.onVolleyballBeachChange = function() {
+  const beachSelect = document.getElementById("vb-beach-select");
+  if (beachSelect && beachSelect.value === "__add_custom__") {
+    window.populateVolleyballBeachSelect("Main Beach");
+    window.toggleAddWeatherLocationPanel(true);
+    return;
+  }
   window.renderVolleyballTab();
 };
 
@@ -2852,7 +3152,9 @@ window.renderVolleyballTab = async function() {
   syncVolleyballCriteriaToUI();
 
   const beachSelect = document.getElementById("vb-beach-select");
-  const selectedBeach = beachSelect ? beachSelect.value : "Main Beach";
+  const currentSelection = beachSelect && beachSelect.value && beachSelect.value !== "__add_custom__" ? beachSelect.value : "Main Beach";
+  window.populateVolleyballBeachSelect(currentSelection);
+  const selectedBeach = beachSelect ? beachSelect.value : currentSelection;
 
   const daysList = document.getElementById("vb-days-list");
   if (daysList) {

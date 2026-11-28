@@ -13,6 +13,7 @@ public struct VolleyballWeatherView: View {
     @State private var showSettings: Bool = false
     @State private var showEmbedSheet: Bool = false
     @State private var showSmartForecastsSheet: Bool = false
+    @State private var showAddLocationSheet: Bool = false
     
     // User configurable criteria (stored in UserDefaults)
     @AppStorage("vb_min_temp") private var minTemp: Int = 60
@@ -108,6 +109,12 @@ public struct VolleyballWeatherView: View {
                     day: weeklyDays.indices.contains(selectedDayIndex) ? weeklyDays[selectedDayIndex] : weeklyDays.first
                 )
             }
+            .sheet(isPresented: $showAddLocationSheet) {
+                AddWeatherLocationSheet(weatherService: weatherService) { addedLoc in
+                    selectedCourt = addedLoc.name
+                    Task { await loadForecast() }
+                }
+            }
             .task {
                 await loadForecast()
             }
@@ -151,36 +158,97 @@ public struct VolleyballWeatherView: View {
                 
                 Spacer(minLength: 8)
                 
-                // Beach selector menu
-                Menu {
-                    ForEach(courts, id: \.self) { court in
-                        Button {
-                            selectedCourt = court
-                            Task { await loadForecast() }
-                        } label: {
-                            HStack {
-                                Text(court)
-                                if court == selectedCourt {
-                                    Image(systemName: "checkmark")
+                HStack(spacing: 6) {
+                    // Beach & Custom Location selector menu
+                    Menu {
+                        Section("🏖️ Beaches") {
+                            ForEach(courts, id: \.self) { court in
+                                Button {
+                                    selectedCourt = court
+                                    Task { await loadForecast() }
+                                } label: {
+                                    HStack {
+                                        Text(court)
+                                        if court == selectedCourt {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
                                 }
                             }
                         }
+                        
+                        if !weatherService.customLocations.isEmpty {
+                            Section("📍 Saved Locations") {
+                                ForEach(weatherService.customLocations) { loc in
+                                    Button {
+                                        selectedCourt = loc.name
+                                        Task { await loadForecast() }
+                                    } label: {
+                                        HStack {
+                                            Text("\(loc.name) (\(String(format: "%.2f, %.2f", loc.lat, loc.lon)))")
+                                            if loc.name == selectedCourt {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        
+                        Section {
+                            Button {
+                                showAddLocationSheet = true
+                            } label: {
+                                Label("Add Location (Address / ZIP / Lat,Long)...", systemImage: "plus.circle.fill")
+                            }
+                            
+                            if weatherService.customLocations.contains(where: { $0.name == selectedCourt }) {
+                                Button(role: .destructive) {
+                                    let toRemove = selectedCourt
+                                    selectedCourt = "Main Beach"
+                                    weatherService.removeCustomLocation(named: toRemove)
+                                    Task { await loadForecast() }
+                                } label: {
+                                    Label("Remove \"\(selectedCourt)\"", systemImage: "trash")
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.system(size: 11))
+                            Text(selectedCourt)
+                                .font(.system(size: 12, weight: .bold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundColor(.cyan)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.cyan.opacity(0.12))
+                        .cornerRadius(10)
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 11))
-                        Text(selectedCourt)
-                            .font(.system(size: 12, weight: .bold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
+                    
+                    Button {
+                        showAddLocationSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .black))
+                            Text("Location")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundColor(.green)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.green.opacity(0.14))
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.green.opacity(0.35), lineWidth: 1)
+                        )
                     }
-                    .foregroundColor(.cyan)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.cyan.opacity(0.12))
-                    .cornerRadius(10)
                 }
             }
         }
@@ -1282,6 +1350,217 @@ public struct WidgetEmbedSheet: View {
         .padding(12)
         .background(Color(red: 0.12, green: 0.14, blue: 0.19))
         .cornerRadius(12)
+    }
+}
+
+// MARK: - Add Custom Weather Location Sheet (Address, ZIP Code, or Lat,Long)
+public struct AddWeatherLocationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var weatherService: WeatherService
+    var onLocationAdded: (CustomWeatherLocation) -> Void
+    
+    @State private var locationQuery: String = ""
+    @State private var customNickname: String = ""
+    @State private var isResolving: Bool = false
+    @State private var errorMessage: String? = nil
+    
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Add Weather Location")
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .foregroundColor(.white)
+                        Text("Enter a street address, city, 5-digit ZIP code, or latitude, longitude coordinates to check its 7-day & hourly volleyball weather.")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("ADDRESS, ZIP CODE, OR LAT, LONG")
+                                .font(.system(size: 10, weight: .black))
+                                .foregroundColor(.cyan)
+                            TextField("e.g. 95060, 1001 E Cliff Dr, or 36.9631, -122.0016", text: $locationQuery)
+                                .textInputAutocapitalization(.words)
+                                .autocorrectionDisabled()
+                                .padding(12)
+                                .background(Color(red: 0.14, green: 0.16, blue: 0.22))
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                                )
+                        }
+                        
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("NICKNAME / LABEL (OPTIONAL)")
+                                .font(.system(size: 10, weight: .black))
+                                .foregroundColor(.secondary)
+                            TextField("e.g. Twin Lakes Beach", text: $customNickname)
+                                .padding(12)
+                                .background(Color(red: 0.14, green: 0.16, blue: 0.22))
+                                .foregroundColor(.white)
+                                .cornerRadius(10)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                                )
+                        }
+                        
+                        if let error = errorMessage {
+                            Text("⚠️ \(error)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.red)
+                                .padding(.top, 2)
+                        }
+                        
+                        Button {
+                            submitLocation()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isResolving {
+                                    ProgressView()
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "location.magnifyingglass")
+                                }
+                                Text(isResolving ? "Looking up coordinates..." : "Add & Check Weather")
+                                    .font(.system(size: 15, weight: .heavy))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(locationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolving ? Color.gray.opacity(0.4) : Color.cyan)
+                            .foregroundColor(.white)
+                            .cornerRadius(12)
+                        }
+                        .disabled(locationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolving)
+                    }
+                    .padding(14)
+                    .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+                    .cornerRadius(14)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    
+                    // Quick Examples
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("EXAMPLES YOU CAN ENTER")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.secondary)
+                        
+                        exampleRow(icon: "number", title: "ZIP Code", sample: "95060", label: "Santa Cruz 95060")
+                        exampleRow(icon: "mappin.and.ellipse", title: "Address / Beach", sample: "Twin Lakes State Beach, Santa Cruz, CA", label: "Twin Lakes Beach")
+                        exampleRow(icon: "location.north.circle", title: "Lat, Long", sample: "36.9631, -122.0016", label: "Harbor North Courts")
+                    }
+                    
+                    if !weatherService.customLocations.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("SAVED CUSTOM LOCATIONS")
+                                .font(.system(size: 10, weight: .black))
+                                .foregroundColor(.secondary)
+                            
+                            ForEach(weatherService.customLocations) { loc in
+                                HStack {
+                                    Button {
+                                        onLocationAdded(loc)
+                                        dismiss()
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("📍 \(loc.name)")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundColor(.white)
+                                            Text(String(format: "Lat %.4f, Lon %.4f", loc.lat, loc.lon))
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.cyan)
+                                        }
+                                    }
+                                    Spacer()
+                                    Button(role: .destructive) {
+                                        weatherService.removeCustomLocation(named: loc.name)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13))
+                                            .foregroundColor(.red)
+                                    }
+                                }
+                                .padding(10)
+                                .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+                                .cornerRadius(10)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.08, green: 0.09, blue: 0.13).ignoresSafeArea())
+            .navigationTitle("Add Location")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .foregroundColor(.orange)
+                }
+            }
+        }
+    }
+    
+    private func exampleRow(icon: String, title: String, sample: String, label: String) -> some View {
+        Button {
+            locationQuery = sample
+            if customNickname.isEmpty {
+                customNickname = label
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.cyan)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                    Text(sample)
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Text("Use")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.cyan)
+            }
+            .padding(10)
+            .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+            .cornerRadius(10)
+        }
+    }
+    
+    private func submitLocation() {
+        errorMessage = nil
+        isResolving = true
+        let q = locationQuery
+        let nick = customNickname
+        Task {
+            do {
+                let loc = try await weatherService.resolveAndAddLocation(query: q, customLabel: nick)
+                await MainActor.run {
+                    isResolving = false
+                    onLocationAdded(loc)
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isResolving = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
     }
 }
 

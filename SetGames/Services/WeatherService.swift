@@ -1,6 +1,22 @@
 import Foundation
 import SwiftUI
 import Combine
+import CoreLocation
+
+public struct CustomWeatherLocation: Codable, Hashable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let query: String
+    public let lat: Double
+    public let lon: Double
+    
+    public init(name: String, query: String, lat: Double, lon: Double) {
+        self.name = name
+        self.query = query
+        self.lat = lat
+        self.lon = lon
+    }
+}
 
 // MARK: - Daily Volleyball Weather & Criteria
 public enum VolleyballSuitability: String, Codable {
@@ -449,16 +465,173 @@ public struct BeachWeatherForecast: Identifiable, Codable, Hashable {
 @MainActor
 public class WeatherService: ObservableObject {
     public static let shared = WeatherService()
+    private static let customLocationsKey = "vb_custom_weather_locations"
     
     @Published public private(set) var cache: [String: BeachWeatherForecast] = [:]
     @Published public private(set) var weeklyCache: [String: [DailyVolleyballWeather]] = [:]
+    @Published public private(set) var customLocations: [CustomWeatherLocation] = []
     private var inFlightTasks: [String: Task<BeachWeatherForecast?, Never>] = [:]
     
-    private init() {}
+    private init() {
+        loadCustomLocations()
+    }
     
-    // Coordinates for known courts/beaches
+    public func loadCustomLocations() {
+        if let data = UserDefaults.standard.data(forKey: Self.customLocationsKey),
+           let decoded = try? JSONDecoder().decode([CustomWeatherLocation].self, from: data) {
+            customLocations = decoded
+        }
+    }
+    
+    private func saveCustomLocations() {
+        if let data = try? JSONEncoder().encode(customLocations) {
+            UserDefaults.standard.set(data, forKey: Self.customLocationsKey)
+        }
+    }
+    
+    public func addCustomLocation(_ loc: CustomWeatherLocation) {
+        customLocations.removeAll { $0.name.caseInsensitiveCompare(loc.name) == .orderedSame }
+        customLocations.append(loc)
+        saveCustomLocations()
+    }
+    
+    public func removeCustomLocation(named name: String) {
+        customLocations.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        saveCustomLocations()
+    }
+    
+    public static func parseLatLon(_ text: String) -> (lat: Double, lon: Double)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts: [String]
+        if trimmed.contains(",") {
+            parts = trimmed.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        } else {
+            parts = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        }
+        guard parts.count == 2,
+              let lat = Double(parts[0]),
+              let lon = Double(parts[1]),
+              lat >= -90, lat <= 90,
+              lon >= -180, lon <= 180 else {
+            return nil
+        }
+        return (lat, lon)
+    }
+    
+    public func resolveAndAddLocation(query: String, customLabel: String?) async throws -> CustomWeatherLocation {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelClean = (customLabel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            throw NSError(domain: "WeatherService", code: 400, userInfo: [NSLocalizedDescriptionKey: "Please enter an address, ZIP code, or lat,long."])
+        }
+        
+        // 1. Direct "lat, long" coordinates
+        if let coords = Self.parseLatLon(q) {
+            var resolvedName = labelClean
+            if resolvedName.isEmpty {
+                let geocoder = CLGeocoder()
+                if let placemarks = try? await geocoder.reverseGeocodeLocation(CLLocation(latitude: coords.lat, longitude: coords.lon)),
+                   let top = placemarks.first {
+                    let place = top.subLocality ?? top.locality ?? top.name
+                    let state = top.administrativeArea ?? ""
+                    if let place = place, !place.isEmpty {
+                        resolvedName = state.isEmpty ? place : "\(place), \(state)"
+                    }
+                }
+            }
+            if resolvedName.isEmpty {
+                resolvedName = String(format: "Coords (%.4f, %.4f)", coords.lat, coords.lon)
+            }
+            let loc = CustomWeatherLocation(name: resolvedName, query: q, lat: coords.lat, lon: coords.lon)
+            addCustomLocation(loc)
+            return loc
+        }
+        
+        // 2. 5-digit US ZIP code via Zippopotam.us first
+        let zipDigits = q.split(separator: "-").first.map(String.init) ?? q
+        if zipDigits.count == 5, zipDigits.allSatisfy({ $0.isNumber }) {
+            if let url = URL(string: "https://api.zippopotam.us/us/\(zipDigits)"),
+               let (data, res) = try? await URLSession.shared.data(from: url),
+               let http = res as? HTTPURLResponse, http.statusCode == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let places = json["places"] as? [[String: Any]],
+               let first = places.first,
+               let latStr = first["latitude"] as? String,
+               let lonStr = first["longitude"] as? String,
+               let lat = Double(latStr),
+               let lon = Double(lonStr) {
+                let city = (first["place name"] as? String) ?? zipDigits
+                let state = (first["state abbreviation"] as? String) ?? ""
+                let defaultName = state.isEmpty ? "\(city) (\(zipDigits))" : "\(city), \(state) (\(zipDigits))"
+                let loc = CustomWeatherLocation(name: labelClean.isEmpty ? defaultName : labelClean, query: q, lat: lat, lon: lon)
+                addCustomLocation(loc)
+                return loc
+            }
+        }
+        
+        // 3. Apple CLGeocoder (handles street addresses, cities, landmarks, and ZIP codes)
+        let geocoder = CLGeocoder()
+        if let placemarks = try? await geocoder.geocodeAddressString(q),
+           let top = placemarks.first,
+           let clLoc = top.location {
+            let place = top.name ?? top.locality ?? top.subLocality ?? q
+            let city = top.locality ?? ""
+            let state = top.administrativeArea ?? ""
+            var defaultName = place
+            if !city.isEmpty && !defaultName.lowercased().contains(city.lowercased()) {
+                defaultName += ", \(city)"
+            } else if !state.isEmpty && !defaultName.lowercased().contains(state.lowercased()) {
+                defaultName += ", \(state)"
+            }
+            let loc = CustomWeatherLocation(
+                name: labelClean.isEmpty ? defaultName : labelClean,
+                query: q,
+                lat: clLoc.coordinate.latitude,
+                lon: clLoc.coordinate.longitude
+            )
+            addCustomLocation(loc)
+            return loc
+        }
+        
+        // 4. Fallback: Open-Meteo Geocoding API
+        if let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?name=\(encoded)&count=1&language=en&format=json"),
+           let (data, res) = try? await URLSession.shared.data(from: url),
+           let http = res as? HTTPURLResponse, http.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let results = json["results"] as? [[String: Any]],
+           let first = results.first,
+           let lat = first["latitude"] as? Double,
+           let lon = first["longitude"] as? Double {
+            let place = (first["name"] as? String) ?? q
+            let state = (first["admin1"] as? String) ?? ""
+            let defaultName = state.isEmpty ? place : "\(place), \(state)"
+            let loc = CustomWeatherLocation(name: labelClean.isEmpty ? defaultName : labelClean, query: q, lat: lat, lon: lon)
+            addCustomLocation(loc)
+            return loc
+        }
+        
+        throw NSError(
+            domain: "WeatherService",
+            code: 404,
+            userInfo: [NSLocalizedDescriptionKey: "Could not find coordinates for \"\(q)\". Try a street address, 5-digit ZIP code, or lat,long (e.g. 36.9631, -122.0016)."]
+        )
+    }
+    
+    // Coordinates for known courts/beaches + custom saved locations
     public static func coordinates(for court: String) -> (lat: Double, lon: Double) {
-        let clean = court.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmed = court.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = trimmed.lowercased()
+        
+        if let data = UserDefaults.standard.data(forKey: customLocationsKey),
+           let customList = try? JSONDecoder().decode([CustomWeatherLocation].self, from: data),
+           let matched = customList.first(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == clean }) {
+            return (matched.lat, matched.lon)
+        }
+        
+        if let direct = parseLatLon(trimmed) {
+            return direct
+        }
         
         if clean.contains("dream") {
             return (36.9619, -122.0248) // Dream Inn / Cowell Beach, Santa Cruz
