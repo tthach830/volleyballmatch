@@ -1765,6 +1765,62 @@ export const weatherService = {
     { value: "Huntington Beach", label: "🏖️ Huntington Beach" }
   ],
 
+  coastalWaterSensors: [
+    { name: "Main Beach Wharf", lat: 36.9638, lon: -122.0179 },
+    { name: "Dream Inn / Cowell", lat: 36.9619, lon: -122.0248 },
+    { name: "Harbor Beach", lat: 36.9631, lon: -122.0016 },
+    { name: "Seabright / 4th Ave", lat: 36.9650, lon: -122.0100 },
+    { name: "Twin Lakes Beach", lat: 36.9620, lon: -121.9960 },
+    { name: "Pleasure Point", lat: 36.9585, lon: -121.9715 },
+    { name: "Capitola Wharf", lat: 36.9722, lon: -121.9525 },
+    { name: "Rio Del Mar / Seacliff", lat: 36.9690, lon: -121.9080 },
+    { name: "Natural Bridges", lat: 36.9503, lon: -122.0573 },
+    { name: "Monterey Beach", lat: 36.6020, lon: -121.8880 },
+    { name: "Half Moon Bay", lat: 37.4950, lon: -122.4630 },
+    { name: "Pacifica Beach", lat: 37.5985, lon: -122.5025 },
+    { name: "SF Ocean Beach", lat: 37.7594, lon: -122.5107 },
+    { name: "Santa Barbara East Beach", lat: 34.4133, lon: -119.6710 },
+    { name: "Santa Monica / Venice", lat: 34.0092, lon: -118.4973 },
+    { name: "Manhattan Beach Pier", lat: 33.8837, lon: -118.4116 },
+    { name: "Hermosa Beach Pier", lat: 33.8617, lon: -118.4011 },
+    { name: "Redondo Beach", lat: 33.8358, lon: -118.3910 },
+    { name: "Huntington Beach Pier", lat: 33.6595, lon: -117.9988 },
+    { name: "Newport / Balboa Pier", lat: 33.6050, lon: -117.9290 },
+    { name: "Laguna Beach", lat: 33.5422, lon: -117.7854 },
+    { name: "San Clemente Pier", lat: 33.4197, lon: -117.6225 },
+    { name: "Oceanside / Carlsbad", lat: 33.1959, lon: -117.3795 },
+    { name: "Mission / Pacific Beach", lat: 32.7702, lon: -117.2530 }
+  ],
+
+  distanceMiles(lat1, lon1, lat2, lon2) {
+    const toRad = deg => (deg * Math.PI) / 180;
+    const R = 3958.8; // Earth radius in miles
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  },
+
+  isNearBeachOrSensor(coords, marineData = null) {
+    if (!coords || typeof coords.lat !== "number" || typeof coords.lon !== "number") return false;
+    const withinKnownSensor = this.coastalWaterSensors.some(
+      s => this.distanceMiles(coords.lat, coords.lon, s.lat, s.lon) <= 2.0
+    );
+    if (withinKnownSensor) return true;
+    if (
+      marineData &&
+      typeof marineData.latitude === "number" &&
+      typeof marineData.longitude === "number" &&
+      (marineData.elevation === undefined || marineData.elevation <= 2.0)
+    ) {
+      const distToMarineCell = this.distanceMiles(coords.lat, coords.lon, marineData.latitude, marineData.longitude);
+      if (distToMarineCell <= 2.0) return true;
+    }
+    return false;
+  },
+
   getCustomLocations() {
     try {
       const raw = localStorage.getItem("setgames_custom_weather_locations");
@@ -2158,7 +2214,7 @@ export const weatherService = {
   async getWeeklyForecast(court) {
     const coords = this.getCoordinates(court);
     const cleanCourt = String(court || "Main Beach").trim().toLowerCase().replace(/\s+/g, "-");
-    const cacheKey = `weekly_${cleanCourt}`;
+    const cacheKey = `weekly_v2_${cleanCourt}`;
     try {
       const stored = sessionStorage.getItem(`wb_weather_${cacheKey}`);
       if (stored) {
@@ -2169,13 +2225,21 @@ export const weatherService = {
       }
     } catch (_) {}
 
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7`;
+    const marineUrl = `https://marine-api.open-meteo.com/v1/marine?latitude=${coords.lat}&longitude=${coords.lon}&hourly=sea_surface_temperature&temperature_unit=fahrenheit&timezone=auto&forecast_days=7`;
 
     try {
-      const res = await fetch(url);
+      const [res, marineRes] = await Promise.all([
+        fetch(url),
+        fetch(marineUrl).catch(() => null)
+      ]);
       if (!res.ok) throw new Error(`Status ${res.status}`);
       const data = await res.json();
-      const days = this.parseWeeklyResponse(data, court);
+      let marineData = null;
+      if (marineRes && marineRes.ok) {
+        marineData = await marineRes.json().catch(() => null);
+      }
+      const days = this.parseWeeklyResponse(data, court, coords, marineData);
       try {
         sessionStorage.setItem(`wb_weather_${cacheKey}`, JSON.stringify({ days, _fetchedAt: Date.now() }));
       } catch (_) {}
@@ -2203,7 +2267,19 @@ export const weatherService = {
     }
   },
 
-  parseWeeklyResponse(data, court) {
+  parseWeeklyResponse(data, court, coords = null, marineData = null) {
+    const resolvedCoords = coords || this.getCoordinates(court);
+    const showWaterTemp = this.isNearBeachOrSensor(resolvedCoords, marineData);
+    const marineTimes = marineData?.hourly?.time || [];
+    const marineTemps = marineData?.hourly?.sea_surface_temperature || [];
+    const marineMap = {};
+    for (let m = 0; m < marineTimes.length; m++) {
+      if (marineTemps[m] !== null && marineTemps[m] !== undefined && !isNaN(marineTemps[m])) {
+        marineMap[marineTimes[m]] = Math.round(marineTemps[m]);
+      }
+    }
+    const defaultCoastalWaterTemp = resolvedCoords.lat <= 35.0 ? 64 : 59;
+
     const daily = data.daily || {};
     const times = daily.time || [];
     const hourly = data.hourly || {};
@@ -2257,6 +2333,9 @@ export const weatherService = {
           const hWind = Math.round(hourly.wind_speed_10m?.[hIdx] ?? 6);
           const hUv = Math.round((hourly.uv_index?.[hIdx] ?? 2.0) * 10) / 10;
           const hCode = hourly.weather_code?.[hIdx] ?? code;
+          const hPrecipProb = Math.round(hourly.precipitation_probability?.[hIdx] ?? (hCode >= 51 ? 60 : 0));
+          const hPrecipInch = Math.round((hourly.precipitation?.[hIdx] ?? 0) * 100) / 100;
+          const hWaterTempF = showWaterTemp ? (marineMap[hTimeStr] ?? defaultCoastalWaterTemp) : null;
           const hInterp = this.interpretWeatherCode(hCode);
           const ampm = hourPart >= 12 ? "PM" : "AM";
           const hour12 = hourPart % 12 || 12;
@@ -2268,6 +2347,9 @@ export const weatherService = {
             temp: hTemp,
             windMph: hWind,
             uvIndex: hUv,
+            precipProb: hPrecipProb,
+            precipInch: hPrecipInch,
+            waterTempF: hWaterTempF,
             conditionEmoji: hInterp.emoji,
             conditionText: hInterp.text
           });
@@ -2717,6 +2799,11 @@ export function renderSingleDayCardHtml(day, dayIdx, criteria = window.volleybal
     const tempClass = selectedHour.temp >= criteria.minTemp && selectedHour.temp <= criteria.maxTemp ? "ok" : "bad";
     const windClass = selectedHour.windMph <= criteria.maxWind ? "ok" : (selectedHour.windMph <= criteria.maxWind + 3 ? "warn" : "bad");
     const uvClass = selectedHour.uvIndex <= criteria.maxUV ? "ok" : "warn";
+    const precipProb = selectedHour.precipProb ?? 0;
+    const precipInch = selectedHour.precipInch ?? 0;
+    const precipClass = precipProb >= 40 ? "bad" : (precipProb >= 15 ? "warn" : "ok");
+    const precipText = precipInch >= 0.01 ? `${precipProb}% (${precipInch.toFixed(2)}")` : `${precipProb}%`;
+    const hasWaterTemp = selectedHour.waterTempF !== null && selectedHour.waterTempF !== undefined;
 
     calloutHtml = `
       <div class="vb-hour-callout-box">
@@ -2742,6 +2829,14 @@ export function renderSingleDayCardHtml(day, dayIdx, criteria = window.volleybal
           <span class="vb-metric-chip ${uvClass}">
             ☀️ <b>UV ${selectedHour.uvIndex}</b>
           </span>
+          <span class="vb-metric-chip ${precipClass}">
+            💧 <b>Precip ${precipText}</b>
+          </span>
+          ${hasWaterTemp ? `
+            <span class="vb-metric-chip ok" style="border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.16); color: #38bdf8;">
+              🌊 <b>Water ${selectedHour.waterTempF}°F</b>
+            </span>
+          ` : ""}
         </div>
       </div>
     `;

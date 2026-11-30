@@ -294,6 +294,9 @@ public struct HourlyVolleyballWeather: Identifiable, Codable, Hashable {
     public let temp: Int
     public let windMph: Int
     public let uvIndex: Double
+    public let precipProb: Int
+    public let precipInch: Double
+    public let waterTempF: Int?
     public let conditionEmoji: String
     public let conditionText: String
     
@@ -304,6 +307,9 @@ public struct HourlyVolleyballWeather: Identifiable, Codable, Hashable {
         temp: Int,
         windMph: Int,
         uvIndex: Double,
+        precipProb: Int = 0,
+        precipInch: Double = 0.0,
+        waterTempF: Int? = nil,
         conditionEmoji: String,
         conditionText: String
     ) {
@@ -313,6 +319,9 @@ public struct HourlyVolleyballWeather: Identifiable, Codable, Hashable {
         self.temp = temp
         self.windMph = windMph
         self.uvIndex = uvIndex
+        self.precipProb = precipProb
+        self.precipInch = precipInch
+        self.waterTempF = waterTempF
         self.conditionEmoji = conditionEmoji
         self.conditionText = conditionText
     }
@@ -744,6 +753,56 @@ public class WeatherService: ObservableObject {
         return fallbackForecast(for: court, on: date)
     }
     
+    public static let coastalWaterSensors: [(name: String, lat: Double, lon: Double)] = [
+        ("Main Beach Wharf", 36.9638, -122.0179),
+        ("Dream Inn / Cowell", 36.9619, -122.0248),
+        ("Harbor Beach", 36.9631, -122.0016),
+        ("Seabright / 4th Ave", 36.9650, -122.0100),
+        ("Twin Lakes Beach", 36.9620, -121.9960),
+        ("Pleasure Point", 36.9585, -121.9715),
+        ("Capitola Wharf", 36.9722, -121.9525),
+        ("Rio Del Mar / Seacliff", 36.9690, -121.9080),
+        ("Natural Bridges", 36.9503, -122.0573),
+        ("Monterey Beach", 36.6020, -121.8880),
+        ("Half Moon Bay", 37.4950, -122.4630),
+        ("Pacifica Beach", 37.5985, -122.5025),
+        ("SF Ocean Beach", 37.7594, -122.5107),
+        ("Santa Barbara East Beach", 34.4133, -119.6710),
+        ("Santa Monica / Venice", 34.0092, -118.4973),
+        ("Manhattan Beach Pier", 33.8837, -118.4116),
+        ("Hermosa Beach Pier", 33.8617, -118.4011),
+        ("Redondo Beach", 33.8358, -118.3910),
+        ("Huntington Beach Pier", 33.6595, -117.9988),
+        ("Newport / Balboa Pier", 33.6050, -117.9290),
+        ("Laguna Beach", 33.5422, -117.7854),
+        ("San Clemente Pier", 33.4197, -117.6225),
+        ("Oceanside / Carlsbad", 33.1959, -117.3795),
+        ("Mission / Pacific Beach", 32.7702, -117.2530)
+    ]
+    
+    public static func distanceInMiles(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
+        let loc1 = CLLocation(latitude: lat1, longitude: lon1)
+        let loc2 = CLLocation(latitude: lat2, longitude: lon2)
+        return loc1.distance(from: loc2) / 1609.344
+    }
+    
+    fileprivate static func isNearBeachOrWaterSensor(coords: (lat: Double, lon: Double), marineResponse: OpenMeteoMarineResponse?) -> Bool {
+        for sensor in coastalWaterSensors {
+            if distanceInMiles(lat1: coords.lat, lon1: coords.lon, lat2: sensor.lat, lon2: sensor.lon) <= 2.0 {
+                return true
+            }
+        }
+        if let marine = marineResponse,
+           let mLat = marine.latitude,
+           let mLon = marine.longitude,
+           (marine.elevation ?? 0.0) <= 2.0 {
+            if distanceInMiles(lat1: coords.lat, lon1: coords.lon, lat2: mLat, lon2: mLon) <= 2.0 {
+                return true
+            }
+        }
+        return false
+    }
+    
     public func fetchWeeklyForecast(for court: String) async -> [DailyVolleyballWeather] {
         let cleanCourt = court.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let cached = weeklyCache[cleanCourt] {
@@ -751,10 +810,18 @@ public class WeatherService: ObservableObject {
         }
         
         let coords = Self.coordinates(for: court)
-        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(coords.lat)&longitude=\(coords.lon)&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7"
+        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(coords.lat)&longitude=\(coords.lon)&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7"
+        let marineURLString = "https://marine-api.open-meteo.com/v1/marine?latitude=\(coords.lat)&longitude=\(coords.lon)&hourly=sea_surface_temperature&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
         
         guard let url = URL(string: urlString) else {
             return fallbackWeeklyForecast(for: court)
+        }
+        
+        var marineDecoded: OpenMeteoMarineResponse? = nil
+        if let marineURL = URL(string: marineURLString),
+           let (mData, mRes) = try? await URLSession.shared.data(from: marineURL),
+           let mHttp = mRes as? HTTPURLResponse, mHttp.statusCode == 200 {
+            marineDecoded = try? JSONDecoder().decode(OpenMeteoMarineResponse.self, from: mData)
         }
         
         do {
@@ -763,7 +830,7 @@ public class WeatherService: ObservableObject {
                 return fallbackWeeklyForecast(for: court)
             }
             let decoded = try JSONDecoder().decode(OpenMeteoResponse.self, from: data)
-            let days = parseWeeklyForecast(from: decoded, court: court)
+            let days = parseWeeklyForecast(from: decoded, court: court, coords: coords, marineResponse: marineDecoded)
             weeklyCache[cleanCourt] = days
             return days
         } catch {
@@ -771,10 +838,23 @@ public class WeatherService: ObservableObject {
         }
     }
     
-    private func parseWeeklyForecast(from response: OpenMeteoResponse, court: String) -> [DailyVolleyballWeather] {
+    private func parseWeeklyForecast(from response: OpenMeteoResponse, court: String, coords: (lat: Double, lon: Double), marineResponse: OpenMeteoMarineResponse?) -> [DailyVolleyballWeather] {
         guard let daily = response.daily, let times = daily.time, !times.isEmpty else {
             return fallbackWeeklyForecast(for: court)
         }
+        
+        let showWaterTemp = Self.isNearBeachOrWaterSensor(coords: coords, marineResponse: marineResponse)
+        var marineTempMap: [String: Int] = [:]
+        if let mHourly = marineResponse?.hourly,
+           let mTimes = mHourly.time,
+           let mTemps = mHourly.sea_surface_temperature {
+            for (idx, tStr) in mTimes.enumerated() where idx < mTemps.count {
+                if let sst = mTemps[idx] {
+                    marineTempMap[tStr] = Int(sst.rounded())
+                }
+            }
+        }
+        let defaultCoastalWaterTemp = coords.lat <= 35.0 ? 64 : 59
         
         var days: [DailyVolleyballWeather] = []
         let isoFormatter = DateFormatter()
@@ -856,6 +936,19 @@ public class WeatherService: ObservableObject {
                             let hWind = (hIdx < h.wind_speed_10m.count) ? Int(h.wind_speed_10m[hIdx].rounded()) : 6
                             let hUv = (hIdx < h.uv_index.count) ? h.uv_index[hIdx] : 2.0
                             let hCode = (hIdx < h.weather_code.count) ? h.weather_code[hIdx] : code
+                            let hPrecipProb: Int = {
+                                if let probs = h.precipitation_probability, hIdx < probs.count, let p = probs[hIdx] {
+                                    return p
+                                }
+                                return hCode >= 51 ? 60 : 0
+                            }()
+                            let hPrecipInch: Double = {
+                                if let precips = h.precipitation, hIdx < precips.count, let val = precips[hIdx] {
+                                    return val
+                                }
+                                return 0.0
+                            }()
+                            let hWaterTemp: Int? = showWaterTemp ? (marineTempMap[hTimeStr] ?? defaultCoastalWaterTemp) : nil
                             let (hEmoji, hText) = weatherCodeInterpretation(hCode)
                             let hLabel = hourLabelFormatter.string(from: hDate)
                             
@@ -866,6 +959,9 @@ public class WeatherService: ObservableObject {
                                 temp: hTemp,
                                 windMph: hWind,
                                 uvIndex: hUv,
+                                precipProb: hPrecipProb,
+                                precipInch: hPrecipInch,
+                                waterTempF: hWaterTemp,
                                 conditionEmoji: hEmoji,
                                 conditionText: hText
                             ))
@@ -1091,6 +1187,19 @@ fileprivate struct OpenMeteoHourly: Decodable {
     let uv_index: [Double]
     let wind_speed_10m: [Double]
     let weather_code: [Int]
+    let precipitation_probability: [Int?]?
+    let precipitation: [Double?]?
+}
+
+fileprivate struct OpenMeteoMarineResponse: Decodable {
+    struct MarineHourly: Decodable {
+        let time: [String]?
+        let sea_surface_temperature: [Double?]?
+    }
+    let latitude: Double?
+    let longitude: Double?
+    let elevation: Double?
+    let hourly: MarineHourly?
 }
 
 @MainActor

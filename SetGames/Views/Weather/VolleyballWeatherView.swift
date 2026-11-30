@@ -857,25 +857,41 @@ public struct VolleyballWeatherView: View {
                 .cornerRadius(6)
             }
             
-            HStack(spacing: 8) {
-                metricChip(
-                    icon: "thermometer.medium",
-                    title: "\(hour.temp)°F",
-                    subtitle: hour.temp >= criteria.minTemp && hour.temp <= criteria.maxTemp ? "Ideal" : (hour.temp > criteria.maxTemp ? "Hot" : "Cold"),
-                    color: hour.temp > criteria.maxTemp ? .red : (hour.temp < criteria.minTemp ? .blue : .orange)
-                )
-                metricChip(
-                    icon: "wind",
-                    title: "\(hour.windMph) mph",
-                    subtitle: hour.windMph <= criteria.maxWind ? "Calm" : "Breezy/Windy",
-                    color: hour.windMph > criteria.maxWind ? .red : .cyan
-                )
-                metricChip(
-                    icon: "sun.max.fill",
-                    title: "UV \(String(format: "%.1f", hour.uvIndex))",
-                    subtitle: hour.uvIndex <= criteria.maxUV ? "Safe" : "High",
-                    color: hour.uvIndex > criteria.maxUV ? .red : .yellow
-                )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    metricChip(
+                        icon: "thermometer.medium",
+                        title: "\(hour.temp)°F",
+                        subtitle: hour.temp >= criteria.minTemp && hour.temp <= criteria.maxTemp ? "Ideal" : (hour.temp > criteria.maxTemp ? "Hot" : "Cold"),
+                        color: hour.temp > criteria.maxTemp ? .red : (hour.temp < criteria.minTemp ? .blue : .orange)
+                    )
+                    metricChip(
+                        icon: "wind",
+                        title: "\(hour.windMph) mph",
+                        subtitle: hour.windMph <= criteria.maxWind ? "Calm" : "Breezy/Windy",
+                        color: hour.windMph > criteria.maxWind ? .red : .cyan
+                    )
+                    metricChip(
+                        icon: "sun.max.fill",
+                        title: "UV \(String(format: "%.1f", hour.uvIndex))",
+                        subtitle: hour.uvIndex <= criteria.maxUV ? "Safe" : "High",
+                        color: hour.uvIndex > criteria.maxUV ? .red : .yellow
+                    )
+                    metricChip(
+                        icon: "drop.fill",
+                        title: "\(hour.precipProb)%",
+                        subtitle: hour.precipInch >= 0.01 ? String(format: "%.2f\" Rain", hour.precipInch) : (hour.precipProb == 0 ? "Dry" : "Precip"),
+                        color: hour.precipProb >= 40 ? .red : (hour.precipProb >= 15 ? .yellow : .cyan)
+                    )
+                    if let waterTemp = hour.waterTempF {
+                        metricChip(
+                            icon: "water.waves",
+                            title: "\(waterTemp)°F",
+                            subtitle: "Water Temp",
+                            color: .teal
+                        )
+                    }
+                }
             }
             
             HStack(spacing: 6) {
