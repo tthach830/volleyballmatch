@@ -2819,22 +2819,22 @@ export function renderSingleDayCardHtml(day, dayIdx, criteria = window.volleybal
           </div>
         </div>
 
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <span class="vb-metric-chip ${tempClass}">
+        <div style="display: grid; grid-template-columns: repeat(${hasWaterTemp ? 5 : 4}, minmax(0, 1fr)); gap: 5px; width: 100%;">
+          <span class="vb-metric-chip ${tempClass}" style="justify-content: center; padding: 5px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden;">
             🌡️ <b>${selectedHour.temp}°F</b>
           </span>
-          <span class="vb-metric-chip ${windClass}">
-            💨 <b>${selectedHour.windMph} mph</b>
+          <span class="vb-metric-chip ${windClass}" style="justify-content: center; padding: 5px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden;">
+            💨 <b>${selectedHour.windMph}mph</b>
           </span>
-          <span class="vb-metric-chip ${uvClass}">
+          <span class="vb-metric-chip ${uvClass}" style="justify-content: center; padding: 5px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden;">
             ☀️ <b>UV ${selectedHour.uvIndex}</b>
           </span>
-          <span class="vb-metric-chip ${precipClass}">
-            💧 <b>Precip ${precipText}</b>
+          <span class="vb-metric-chip ${precipClass}" style="justify-content: center; padding: 5px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden;">
+            💧 <b>${precipText}</b>
           </span>
           ${hasWaterTemp ? `
-            <span class="vb-metric-chip ok" style="border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.16); color: #38bdf8;">
-              🌊 <b>Water ${selectedHour.waterTempF}°F</b>
+            <span class="vb-metric-chip ok" style="justify-content: center; padding: 5px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.16); color: #38bdf8;">
+              🌊 <b>${selectedHour.waterTempF}°F</b>
             </span>
           ` : ""}
         </div>

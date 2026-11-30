@@ -857,40 +857,38 @@ public struct VolleyballWeatherView: View {
                 .cornerRadius(6)
             }
             
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    metricChip(
-                        icon: "thermometer.medium",
-                        title: "\(hour.temp)°F",
-                        subtitle: hour.temp >= criteria.minTemp && hour.temp <= criteria.maxTemp ? "Ideal" : (hour.temp > criteria.maxTemp ? "Hot" : "Cold"),
-                        color: hour.temp > criteria.maxTemp ? .red : (hour.temp < criteria.minTemp ? .blue : .orange)
+            HStack(spacing: 5) {
+                singleRowHourChip(
+                    icon: "thermometer.medium",
+                    title: "\(hour.temp)°F",
+                    subtitle: hour.temp >= criteria.minTemp && hour.temp <= criteria.maxTemp ? "Ideal" : (hour.temp > criteria.maxTemp ? "Hot" : "Cold"),
+                    color: hour.temp > criteria.maxTemp ? .red : (hour.temp < criteria.minTemp ? .blue : .orange)
+                )
+                singleRowHourChip(
+                    icon: "wind",
+                    title: "\(hour.windMph)mph",
+                    subtitle: hour.windMph <= criteria.maxWind ? "Calm" : "Windy",
+                    color: hour.windMph > criteria.maxWind ? .red : .cyan
+                )
+                singleRowHourChip(
+                    icon: "sun.max.fill",
+                    title: "UV \(String(format: "%.1f", hour.uvIndex))",
+                    subtitle: hour.uvIndex <= criteria.maxUV ? "Safe" : "High",
+                    color: hour.uvIndex > criteria.maxUV ? .red : .yellow
+                )
+                singleRowHourChip(
+                    icon: "drop.fill",
+                    title: "\(hour.precipProb)%",
+                    subtitle: hour.precipInch >= 0.01 ? String(format: "%.2f\"", hour.precipInch) : (hour.precipProb == 0 ? "Dry" : "Rain"),
+                    color: hour.precipProb >= 40 ? .red : (hour.precipProb >= 15 ? .yellow : .cyan)
+                )
+                if let waterTemp = hour.waterTempF {
+                    singleRowHourChip(
+                        icon: "water.waves",
+                        title: "\(waterTemp)°F",
+                        subtitle: "Water",
+                        color: .teal
                     )
-                    metricChip(
-                        icon: "wind",
-                        title: "\(hour.windMph) mph",
-                        subtitle: hour.windMph <= criteria.maxWind ? "Calm" : "Breezy/Windy",
-                        color: hour.windMph > criteria.maxWind ? .red : .cyan
-                    )
-                    metricChip(
-                        icon: "sun.max.fill",
-                        title: "UV \(String(format: "%.1f", hour.uvIndex))",
-                        subtitle: hour.uvIndex <= criteria.maxUV ? "Safe" : "High",
-                        color: hour.uvIndex > criteria.maxUV ? .red : .yellow
-                    )
-                    metricChip(
-                        icon: "drop.fill",
-                        title: "\(hour.precipProb)%",
-                        subtitle: hour.precipInch >= 0.01 ? String(format: "%.2f\" Rain", hour.precipInch) : (hour.precipProb == 0 ? "Dry" : "Precip"),
-                        color: hour.precipProb >= 40 ? .red : (hour.precipProb >= 15 ? .yellow : .cyan)
-                    )
-                    if let waterTemp = hour.waterTempF {
-                        metricChip(
-                            icon: "water.waves",
-                            title: "\(waterTemp)°F",
-                            subtitle: "Water Temp",
-                            color: .teal
-                        )
-                    }
                 }
             }
             
@@ -1208,6 +1206,32 @@ public struct VolleyballWeatherView: View {
         }
     }
     
+    private func singleRowHourChip(icon: String, title: String, subtitle: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .heavy))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(subtitle)
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.1))
+        .cornerRadius(8)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.25), lineWidth: 1))
+    }
+
     private func metricChip(icon: String, title: String, subtitle: String, color: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon)
