@@ -2935,7 +2935,7 @@ window.populateVolleyballBeachSelect = function(preferredValue = null) {
       html += `</optgroup>`;
     }
     if (sel.id === "vb-beach-select") {
-      html += `<option value="__add_custom__">➕ Enter Address / ZIP / Lat,Long...</option>`;
+      html += `<option value="__add_custom__">➕ + Location (Address / ZIP / Lat,Long)...</option>`;
     }
     sel.innerHTML = html;
     const allValues = [

@@ -137,6 +137,7 @@ public struct VolleyballWeatherView: View {
                         Text("Weather")
                             .font(.system(size: 26, weight: .black, design: .rounded))
                             .foregroundColor(.white)
+                            .fixedSize(horizontal: true, vertical: false)
                         
                         if let today = weeklyDays.first {
                             let eval = criteria.evaluate(day: today)
@@ -152,6 +153,7 @@ public struct VolleyballWeatherView: View {
                             .padding(.vertical, 3.5)
                             .background(eval.suitability.dotColor.opacity(0.15))
                             .cornerRadius(999)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     
@@ -162,238 +164,91 @@ public struct VolleyballWeatherView: View {
                 
                 Spacer(minLength: 8)
                 
-                HStack(spacing: 6) {
-                    // Beach & Custom Location selector menu
-                    Menu {
-                        Section {
+                // Beach & Custom Location selector dropdown menu (includes + Location under all locations)
+                Menu {
+                    Section {
+                        Button {
+                            useCurrentGPSLocation()
+                        } label: {
+                            Label("Use Current Location (GPS)", systemImage: "location.fill")
+                        }
+                    }
+                    
+                    Section("🏖️ Beaches") {
+                        ForEach(courts, id: \.self) { court in
                             Button {
-                                useCurrentGPSLocation()
+                                selectedCourt = court
+                                Task { await loadForecast() }
                             } label: {
-                                Label("Use Current Location (GPS)", systemImage: "location.fill")
+                                HStack {
+                                    Text(court)
+                                    if court == selectedCourt {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
                             }
                         }
-                        
-                        Section("🏖️ Beaches") {
-                            ForEach(courts, id: \.self) { court in
+                    }
+                    
+                    if !weatherService.customLocations.isEmpty {
+                        Section("📍 Saved Locations") {
+                            ForEach(weatherService.customLocations) { loc in
                                 Button {
-                                    selectedCourt = court
+                                    selectedCourt = loc.name
                                     Task { await loadForecast() }
                                 } label: {
                                     HStack {
-                                        Text(court)
-                                        if court == selectedCourt {
+                                        Text("\(loc.name) (\(String(format: "%.2f, %.2f", loc.lat, loc.lon)))")
+                                        if loc.name == selectedCourt {
                                             Image(systemName: "checkmark")
                                         }
                                     }
                                 }
                             }
                         }
-                        
-                        if !weatherService.customLocations.isEmpty {
-                            Section("📍 Saved Locations") {
-                                ForEach(weatherService.customLocations) { loc in
-                                    Button {
-                                        selectedCourt = loc.name
-                                        Task { await loadForecast() }
-                                    } label: {
-                                        HStack {
-                                            Text("\(loc.name) (\(String(format: "%.2f, %.2f", loc.lat, loc.lon)))")
-                                            if loc.name == selectedCourt {
-                                                Image(systemName: "checkmark")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        
-                        Section {
-                            Button {
-                                showAddLocationSheet = true
-                            } label: {
-                                Label("Add Location (Address / ZIP / Lat,Long)...", systemImage: "plus.circle.fill")
-                            }
-                            
-                            if weatherService.customLocations.contains(where: { $0.name == selectedCourt }) {
-                                Button(role: .destructive) {
-                                    let toRemove = selectedCourt
-                                    selectedCourt = "Main Beach"
-                                    weatherService.removeCustomLocation(named: toRemove)
-                                    Task { await loadForecast() }
-                                } label: {
-                                    Label("Remove \"\(selectedCourt)\"", systemImage: "trash")
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mappin.and.ellipse")
-                                .font(.system(size: 11))
-                            Text(selectedCourt)
-                                .font(.system(size: 12, weight: .bold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .bold))
-                        }
-                        .foregroundColor(.cyan)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(Color.cyan.opacity(0.12))
-                        .cornerRadius(10)
                     }
                     
-                    Button {
-                        showAddLocationSheet = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .black))
-                            Text("Location")
-                                .font(.system(size: 11, weight: .bold))
+                    Section {
+                        Button {
+                            showAddLocationSheet = true
+                        } label: {
+                            Label("+ Location (Address / ZIP / Lat,Long)...", systemImage: "plus.circle.fill")
                         }
-                        .foregroundColor(.green)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(Color.green.opacity(0.14))
-                        .cornerRadius(10)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(Color.green.opacity(0.35), lineWidth: 1)
-                        )
+                        
+                        if weatherService.customLocations.contains(where: { $0.name == selectedCourt }) {
+                            Button(role: .destructive) {
+                                let toRemove = selectedCourt
+                                selectedCourt = "Main Beach"
+                                weatherService.removeCustomLocation(named: toRemove)
+                                Task { await loadForecast() }
+                            } label: {
+                                Label("Remove \"\(selectedCourt)\"", systemImage: "trash")
+                            }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 11))
+                        Text(selectedCourt)
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundColor(.cyan)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.cyan.opacity(0.12))
+                    .cornerRadius(10)
                 }
             }
             
-            // Always-Visible Current Location + Address / ZIP / Lat,Long Search Bar
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        useCurrentGPSLocation()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "location.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("Current Location")
-                                .font(.system(size: 11, weight: .heavy))
-                        }
-                        .foregroundColor(.green)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.green.opacity(0.15))
-                        .cornerRadius(10)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(Color.green.opacity(0.35), lineWidth: 1)
-                        )
-                    }
-                    .disabled(isResolvingInlineLocation)
-                    
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.secondary)
-                        TextField("Address, ZIP, or Lat,Long...", text: $inlineAddressQuery)
-                            .font(.system(size: 12))
-                            .foregroundColor(.white)
-                            .textInputAutocapitalization(.words)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .onSubmit {
-                                submitInlineAddressQuery()
-                            }
-                        if !inlineAddressQuery.isEmpty {
-                            Button {
-                                inlineAddressQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color(red: 0.14, green: 0.16, blue: 0.22))
-                    .cornerRadius(10)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                    )
-                    
-                    Button {
-                        submitInlineAddressQuery()
-                    } label: {
-                        if isResolvingInlineLocation {
-                            ProgressView()
-                                .scaleEffect(0.75)
-                                .tint(.white)
-                                .frame(width: 34, height: 28)
-                        } else {
-                            Text("Go")
-                                .font(.system(size: 12, weight: .heavy))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                        }
-                    }
-                    .background(inlineAddressQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingInlineLocation ? Color.gray.opacity(0.35) : Color.cyan)
-                    .cornerRadius(10)
-                    .disabled(inlineAddressQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isResolvingInlineLocation)
-                }
-                
-                if let statusMsg = inlineLocationStatusMessage {
-                    Text(statusMsg)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(inlineLocationIsError ? .red : .green)
-                }
-                
-                if !weatherService.customLocations.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(weatherService.customLocations) { loc in
-                                HStack(spacing: 5) {
-                                    Button {
-                                        selectedCourt = loc.name
-                                        Task { await loadForecast() }
-                                    } label: {
-                                        Text("📍 \(loc.name)")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundColor(selectedCourt == loc.name ? .white : .cyan)
-                                    }
-                                    Button {
-                                        let wasSelected = (selectedCourt == loc.name)
-                                        weatherService.removeCustomLocation(named: loc.name)
-                                        if wasSelected {
-                                            selectedCourt = "Main Beach"
-                                            Task { await loadForecast() }
-                                        }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .black))
-                                            .foregroundColor(.red.opacity(0.85))
-                                    }
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(selectedCourt == loc.name ? Color.cyan.opacity(0.35) : Color.cyan.opacity(0.12))
-                                .cornerRadius(999)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(Color.cyan.opacity(0.35), lineWidth: 1)
-                                )
-                            }
-                        }
-                    }
-                }
+            if let statusMsg = inlineLocationStatusMessage {
+                Text(statusMsg)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(inlineLocationIsError ? .red : .green)
             }
-            .padding(10)
-            .background(Color(red: 0.11, green: 0.13, blue: 0.18))
-            .cornerRadius(14)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.cyan.opacity(0.25), lineWidth: 1)
-            )
-            .padding(.top, 4)
         }
     }
     
@@ -1565,10 +1420,33 @@ public struct AddWeatherLocationSheet: View {
                         Text("Add Weather Location")
                             .font(.system(size: 20, weight: .black, design: .rounded))
                             .foregroundColor(.white)
-                        Text("Enter a street address, city, 5-digit ZIP code, or latitude, longitude coordinates to check its 7-day & hourly volleyball weather.")
+                        Text("Use your current GPS location or enter a street address, city, 5-digit ZIP code, or latitude, longitude coordinates.")
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                     }
+                    
+                    Button {
+                        useCurrentGPS()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 14, weight: .bold))
+                            Text("Use Current Location (GPS)")
+                                .font(.system(size: 15, weight: .heavy))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .padding(14)
+                        .background(Color.green.opacity(0.18))
+                        .foregroundColor(.green)
+                        .cornerRadius(12)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(Color.green.opacity(0.4), lineWidth: 1)
+                        )
+                    }
+                    .disabled(isResolving)
                     
                     VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 5) {
@@ -1742,6 +1620,26 @@ public struct AddWeatherLocationSheet: View {
         Task {
             do {
                 let loc = try await weatherService.resolveAndAddLocation(query: q, customLabel: nick)
+                await MainActor.run {
+                    isResolving = false
+                    onLocationAdded(loc)
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isResolving = false
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+    
+    private func useCurrentGPS() {
+        errorMessage = nil
+        isResolving = true
+        Task {
+            do {
+                let loc = try await weatherService.resolveAndAddCurrentGPSLocation()
                 await MainActor.run {
                     isResolving = false
                     onLocationAdded(loc)
