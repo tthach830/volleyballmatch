@@ -1544,6 +1544,10 @@
                   <input type="number" id="new-tourn-promo-max" placeholder="Max" class="form-input" style="padding: 7px 6px; border-radius: 6px; font-size: 12px;">
                   <button type="button" class="btn btn-primary" onclick="window.addEditingTournamentPromoCode()" style="padding: 7px 10px; font-size: 12px; font-weight: 800; border-radius: 6px; background: #ea580c; border: none; cursor: pointer;">+ Add</button>
                 </div>
+                <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px;">
+                  <label style="font-size: 11px; color: var(--text-muted, #94a3b8); white-space: nowrap;">Expires (optional):</label>
+                  <input type="datetime-local" id="new-tourn-promo-expires" class="form-input" style="flex: 1; padding: 6px 8px; border-radius: 6px; font-size: 12px;">
+                </div>
               </div>
             </div>
           </div>
@@ -2004,6 +2008,51 @@
       </div>
     </div>
 
+    <!-- Community Promo Code Editor Modal (Admin) -->
+    <div id="community-promo-modal" class="modal-backdrop" onclick="if(event.target === this) window.closeCommunityPromoModal()">
+      <div class="modal-card tournament-modal-card" style="max-width: 440px; padding: 20px; max-height: 90vh; overflow-y: auto;">
+        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <h2 id="comm-promo-modal-title" style="font-size: 18px; font-weight: 900; margin: 0;">🎟️ New Promo Code</h2>
+          <button type="button" class="modal-close" onclick="window.closeCommunityPromoModal()">&times;</button>
+        </div>
+        <form onsubmit="window.submitCommunityPromoCode(event)" style="display: flex; flex-direction: column; gap: 12px;">
+          <input type="hidden" id="comm-promo-comm-id" value="">
+          <input type="hidden" id="comm-promo-edit-id" value="">
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Promo Code *</label>
+            <input type="text" id="comm-promo-code" required placeholder="e.g. NOATTITUDE25" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px; text-transform: uppercase;">
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div>
+              <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Discount Type</label>
+              <select id="comm-promo-type" class="form-input" onchange="const v = document.getElementById('comm-promo-val-wrap'); if(v) v.style.display = this.value === 'free' ? 'none' : 'block';" style="width: 100%; padding: 9px 10px; border-radius: 8px; margin-top: 4px;">
+                <option value="percent">% Off</option>
+                <option value="fixed">$ Off</option>
+                <option value="free">100% Free</option>
+              </select>
+            </div>
+            <div id="comm-promo-val-wrap">
+              <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Discount Value</label>
+              <input type="number" id="comm-promo-val" value="20" min="0" step="1" class="form-input" style="width: 100%; padding: 9px 10px; border-radius: 8px; margin-top: 4px;">
+            </div>
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Max Number of Uses (leave blank = unlimited)</label>
+            <input type="number" id="comm-promo-max-uses" min="1" step="1" placeholder="Unlimited" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Expiration Date & Time (leave blank = no expiration)</label>
+            <input type="datetime-local" id="comm-promo-expires" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; cursor: pointer;">
+            <input type="checkbox" id="comm-promo-active" checked style="accent-color: #ea580c;">
+            Code is Active
+          </label>
+          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px; font-weight: 800; border-radius: 10px; background: #ea580c; border: none; cursor: pointer;">Save Promo Code</button>
+        </form>
+      </div>
+    </div>
+
     <!-- Toast Notification Banner -->
     <div id="toast">
       <span>🔔</span>
@@ -2031,6 +2080,6 @@
     </nav>
   </div>
 
-  <script type="module" src="app.js?v=19.2"></script>
+  <script type="module" src="app.js?v=19.3"></script>
 </body>
 </html>

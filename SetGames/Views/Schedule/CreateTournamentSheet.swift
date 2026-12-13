@@ -37,6 +37,8 @@ public struct CreateTournamentSheet: View {
     @State private var newPromoDiscountType: String = "percent"
     @State private var newPromoValueText: String = "20"
     @State private var newPromoMaxUsesText: String = ""
+    @State private var newPromoHasExpiry: Bool = false
+    @State private var newPromoExpiresAt: Date = Date().addingTimeInterval(86400 * 30)
     
     // Sample / Demo Tournament Options
     @State private var isDemoTournament: Bool = false
@@ -275,9 +277,14 @@ public struct CreateTournamentSheet: View {
                                     Text(promo.discountBadgeText)
                                         .font(.caption)
                                     if let maxU = promo.maxUses, maxU > 0 {
-                                        Text("(\(promo.usedCount)/\(maxU) used)")
+                                        Text("(\(promo.usedCount)/\(maxU))")
                                             .font(.caption2)
                                             .foregroundColor(.secondary)
+                                    }
+                                    if let exp = promo.expiresAt {
+                                        Text("Exp \(exp.formatted(date: .numeric, time: .omitted))")
+                                            .font(.caption2)
+                                            .foregroundColor(promo.isExpired ? .red : .secondary)
                                     }
                                     Spacer()
                                     Button(role: .destructive) {
@@ -321,7 +328,8 @@ public struct CreateTournamentSheet: View {
                                             code: code,
                                             discountType: newPromoDiscountType,
                                             discountValue: newPromoDiscountType == "free" ? 100 : val,
-                                            maxUses: maxU
+                                            maxUses: maxU,
+                                            expiresAt: newPromoHasExpiry ? newPromoExpiresAt : nil
                                         )
                                     )
                                     newPromoCode = ""
@@ -334,6 +342,13 @@ public struct CreateTournamentSheet: View {
                             TextField("Optional Max Uses (blank = unlimited)", text: $newPromoMaxUsesText)
                                 .keyboardType(.numberPad)
                                 .font(.caption)
+
+                            Toggle("Set Expiration Date", isOn: $newPromoHasExpiry)
+                                .font(.caption)
+                            if newPromoHasExpiry {
+                                DatePicker("Expires", selection: $newPromoExpiresAt, displayedComponents: [.date, .hourAndMinute])
+                                    .font(.caption)
+                            }
                         }
                         .padding(.top, 4)
                     }

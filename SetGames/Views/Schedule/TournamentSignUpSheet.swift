@@ -696,16 +696,21 @@ public struct TournamentSignUpSheet: View {
             promoStatusMessage = nil
             return
         }
-        if let result = tournament.validatePromoCode(trimmed, baseAmount: baseEntryFee) {
-            appliedPromo = result.promo
+        let result = tournament.evaluatePromoCode(
+            trimmed,
+            baseAmount: baseEntryFee,
+            communityPromoCodes: communityObj?.promoCodes ?? []
+        )
+        if let promo = result.promo {
+            appliedPromo = promo
             promoDiscount = result.discount
             promoStatusIsError = false
-            promoStatusMessage = "✅ Applied \(result.promo.code): Saved $\(String(format: "%.2f", result.discount))!"
+            promoStatusMessage = "✅ Applied \(promo.code): Saved $\(String(format: "%.2f", result.discount))!"
         } else {
             appliedPromo = nil
             promoDiscount = 0
             promoStatusIsError = true
-            promoStatusMessage = "Invalid, inactive, or maxed-out promo code."
+            promoStatusMessage = result.errorMessage ?? "Invalid, expired, or maxed-out promo code."
         }
     }
     

@@ -195,6 +195,19 @@ public struct CommunityDetailView: View {
     @Environment(\.dismiss) var dismiss
     @State private var selectedTournament: Tournament?
     @State private var showingCreateTournament = false
+    @State private var activePromoSheet: ActivePromoSheet? = nil
+
+    enum ActivePromoSheet: Identifiable {
+        case add
+        case edit(TournamentPromoCode)
+
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case .edit(let promo): return "edit-\(promo.id.uuidString)"
+            }
+        }
+    }
 
     private var community: Community? {
         dataManager.communities.first(where: { $0.id == communityId })
@@ -202,6 +215,10 @@ public struct CommunityDetailView: View {
 
     private var isMember: Bool {
         dataManager.isPlayerMember(of: communityId)
+    }
+
+    private var isAdmin: Bool {
+        dataManager.isCommunityAdmin(communityId: communityId)
     }
 
     private var communityTournaments: [Tournament] {
@@ -222,6 +239,9 @@ public struct CommunityDetailView: View {
                 if let comm = community {
                     VStack(alignment: .leading, spacing: 20) {
                         headerSection(comm: comm)
+                        if isAdmin {
+                            promoCodesAdminSection(comm: comm)
+                        }
                         tournamentsSection()
                         membersSection(comm: comm)
                     }
@@ -242,7 +262,147 @@ public struct CommunityDetailView: View {
             .sheet(isPresented: $showingCreateTournament) {
                 CreateTournamentSheet(dataManager: dataManager, defaultCommunityId: communityId)
             }
+            .sheet(item: $activePromoSheet) { sheet in
+                switch sheet {
+                case .add:
+                    CommunityPromoEditorSheet(communityId: communityId, existingPromo: nil, dataManager: dataManager)
+                case .edit(let promo):
+                    CommunityPromoEditorSheet(communityId: communityId, existingPromo: promo, dataManager: dataManager)
+                }
+            }
         }
+    }
+
+    @ViewBuilder
+    private func promoCodesAdminSection(comm: Community) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("🎟️ PROMO CODE MANAGEMENT (ADMIN)")
+                    .font(.caption.bold())
+                    .foregroundColor(.orange)
+                Spacer()
+                Button {
+                    activePromoSheet = .add
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle.fill")
+                        Text("New Code")
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.orange)
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                }
+            }
+
+            if comm.promoCodes.isEmpty {
+                Text("No community promo codes yet. Create a code for tournament discounts, usage limits, or expiration dates.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .cornerRadius(12)
+            } else {
+                ForEach(comm.promoCodes) { promo in
+                    communityPromoAdminCard(promo: promo, comm: comm)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func communityPromoAdminCard(promo: TournamentPromoCode, comm: Community) -> some View {
+        let statusColor: Color = !promo.isActive ? .gray : (promo.isExpired ? .red : (promo.isMaxedOut ? .orange : .green))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(promo.code)
+                    .font(.subheadline.weight(.black))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.orange.opacity(0.18))
+                    .foregroundColor(.orange)
+                    .cornerRadius(8)
+
+                Text(promo.discountBadgeText)
+                    .font(.caption.bold())
+
+                Spacer()
+
+                Text(promo.statusLabel.uppercased())
+                    .font(.system(size: 10, weight: .black))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(statusColor.opacity(0.2)))
+                    .foregroundColor(statusColor)
+            }
+
+            HStack(spacing: 12) {
+                if let maxU = promo.maxUses, maxU > 0 {
+                    Label("\(promo.usedCount)/\(maxU) uses", systemImage: "number.circle")
+                } else {
+                    Label("\(promo.usedCount) uses • Unlimited", systemImage: "infinity")
+                }
+
+                if let exp = promo.expiresAt {
+                    Label("Exp: \(exp.formatted(date: .abbreviated, time: .shortened))", systemImage: "calendar.badge.clock")
+                        .foregroundColor(promo.isExpired ? .red : .secondary)
+                } else {
+                    Label("No expiration", systemImage: "clock")
+                }
+            }
+            .font(.caption2.bold())
+            .foregroundColor(.secondary)
+
+            HStack(spacing: 8) {
+                Button("Edit") {
+                    activePromoSheet = .edit(promo)
+                }
+                .font(.caption.bold())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.teal.opacity(0.18))
+                .foregroundColor(.teal)
+                .cornerRadius(8)
+
+                Button(promo.isActive ? "Pause" : "Resume") {
+                    dataManager.toggleCommunityPromoCodeActive(communityId: comm.id, promoId: promo.id)
+                }
+                .font(.caption.bold())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.18))
+                .foregroundColor(.orange)
+                .cornerRadius(8)
+
+                if promo.usedCount > 0 {
+                    Button("Reset Uses") {
+                        dataManager.resetCommunityPromoCodeUses(communityId: comm.id, promoId: promo.id)
+                    }
+                    .font(.caption.bold())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.blue.opacity(0.18))
+                    .foregroundColor(.blue)
+                    .cornerRadius(8)
+                }
+
+                Spacer()
+
+                Button(role: .destructive) {
+                    dataManager.deleteCommunityPromoCode(communityId: comm.id, promoId: promo.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .cornerRadius(12)
     }
 
     @ViewBuilder
@@ -435,6 +595,119 @@ public struct CommunityDetailView: View {
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground))
         .cornerRadius(12)
+    }
+}
+
+public struct CommunityPromoEditorSheet: View {
+    public let communityId: UUID
+    public let existingPromo: TournamentPromoCode?
+    @ObservedObject public var dataManager: DataManager
+    @Environment(\.dismiss) var dismiss
+
+    @State private var code: String
+    @State private var discountType: String
+    @State private var discountValueText: String
+    @State private var hasUsageLimit: Bool
+    @State private var maxUsesText: String
+    @State private var hasExpiration: Bool
+    @State private var expiresAt: Date
+    @State private var isActive: Bool
+
+    public init(communityId: UUID, existingPromo: TournamentPromoCode? = nil, dataManager: DataManager) {
+        self.communityId = communityId
+        self.existingPromo = existingPromo
+        self.dataManager = dataManager
+        _code = State(initialValue: existingPromo?.code ?? "")
+        _discountType = State(initialValue: existingPromo?.discountType ?? "percent")
+        _discountValueText = State(initialValue: existingPromo != nil ? String(format: "%.0f", existingPromo?.discountValue ?? 20) : "20")
+        _hasUsageLimit = State(initialValue: (existingPromo?.maxUses ?? 0) > 0)
+        _maxUsesText = State(initialValue: (existingPromo?.maxUses ?? 0) > 0 ? "\(existingPromo?.maxUses ?? 10)" : "10")
+        _hasExpiration = State(initialValue: existingPromo?.expiresAt != nil)
+        _expiresAt = State(initialValue: existingPromo?.expiresAt ?? Date().addingTimeInterval(86400 * 30))
+        _isActive = State(initialValue: existingPromo?.isActive ?? true)
+    }
+
+    public var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("Promo Code Details")) {
+                    TextField("Code (e.g. NOATTITUDE25)", text: $code)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                    Picker("Discount Type", selection: $discountType) {
+                        Text("Percent % Off").tag("percent")
+                        Text("Fixed $ Off").tag("fixed")
+                        Text("100% Free").tag("free")
+                    }
+                    if discountType != "free" {
+                        HStack {
+                            Text(discountType == "fixed" ? "Amount ($ Off)" : "Percent (% Off)")
+                            Spacer()
+                            TextField("20", text: $discountValueText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                        }
+                    }
+                    Toggle("Active", isOn: $isActive)
+                }
+
+                Section(header: Text("Usage Limit")) {
+                    Toggle("Limit # of Redemptions", isOn: $hasUsageLimit)
+                    if hasUsageLimit {
+                        HStack {
+                            Text("Max Uses")
+                            Spacer()
+                            TextField("10", text: $maxUsesText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                        }
+                        if let existing = existingPromo {
+                            Text("Used so far: \(existing.usedCount)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+
+                Section(header: Text("Expiration")) {
+                    Toggle("Set Expiration Date", isOn: $hasExpiration)
+                    if hasExpiration {
+                        DatePicker("Expires On", selection: $expiresAt, displayedComponents: [.date, .hourAndMinute])
+                    }
+                }
+            }
+            .navigationTitle(existingPromo == nil ? "New Promo Code" : "Edit Promo Code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Save") {
+                        let cleanedCode = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                        guard !cleanedCode.isEmpty else { return }
+                        let val = discountType == "free" ? 100.0 : (Double(discountValueText) ?? 0)
+                        let maxU = hasUsageLimit ? max(1, Int(maxUsesText) ?? 1) : nil
+                        let promo = TournamentPromoCode(
+                            id: existingPromo?.id ?? UUID(),
+                            code: cleanedCode,
+                            discountType: discountType,
+                            discountValue: val,
+                            maxUses: maxU,
+                            usedCount: existingPromo?.usedCount ?? 0,
+                            isActive: isActive,
+                            expiresAt: hasExpiration ? expiresAt : nil
+                        )
+                        dataManager.upsertCommunityPromoCode(communityId: communityId, promo: promo)
+                        dismiss()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
     }
 }
 

@@ -120,6 +120,7 @@ public struct TournamentPromoCode: Identifiable, Codable, Hashable {
     public var maxUses: Int?
     public var usedCount: Int
     public var isActive: Bool
+    public var expiresAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -128,7 +129,8 @@ public struct TournamentPromoCode: Identifiable, Codable, Hashable {
         discountValue: Double = 0,
         maxUses: Int? = nil,
         usedCount: Int = 0,
-        isActive: Bool = true
+        isActive: Bool = true,
+        expiresAt: Date? = nil
     ) {
         self.id = id
         self.code = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -137,10 +139,11 @@ public struct TournamentPromoCode: Identifiable, Codable, Hashable {
         self.maxUses = maxUses
         self.usedCount = usedCount
         self.isActive = isActive
+        self.expiresAt = expiresAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, code, discountType, discountValue, maxUses, usedCount, isActive
+        case id, code, discountType, discountValue, maxUses, usedCount, isActive, expiresAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,12 +161,42 @@ public struct TournamentPromoCode: Identifiable, Codable, Hashable {
         maxUses = try? container.decodeIfPresent(Int.self, forKey: .maxUses)
         usedCount = (try? container.decode(Int.self, forKey: .usedCount)) ?? 0
         isActive = (try? container.decode(Bool.self, forKey: .isActive)) ?? true
+        if let expDate = try? container.decodeIfPresent(Date.self, forKey: .expiresAt) {
+            expiresAt = expDate
+        } else if let expStr = try? container.decodeIfPresent(String.self, forKey: .expiresAt), !expStr.isEmpty {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let isoBasic = ISO8601DateFormatter()
+            expiresAt = iso.date(from: expStr) ?? isoBasic.date(from: expStr)
+        } else {
+            expiresAt = nil
+        }
+    }
+
+    public var isExpired: Bool {
+        guard let exp = expiresAt else { return false }
+        return Date() > exp
+    }
+
+    public var isMaxedOut: Bool {
+        guard let maxUses = maxUses, maxUses > 0 else { return false }
+        return usedCount >= maxUses
+    }
+
+    public var remainingUses: Int? {
+        guard let maxUses = maxUses, maxUses > 0 else { return nil }
+        return max(0, maxUses - usedCount)
+    }
+
+    public var statusLabel: String {
+        if !isActive { return "Paused" }
+        if isExpired { return "Expired" }
+        if isMaxedOut { return "Maxed Out" }
+        return "Active"
     }
 
     public var isAvailable: Bool {
-        guard isActive && !code.isEmpty else { return false }
-        if let maxUses = maxUses, maxUses > 0, usedCount >= maxUses { return false }
-        return true
+        isActive && !code.isEmpty && !isExpired && !isMaxedOut
     }
 
     public func discountAmount(for baseAmount: Double) -> Double {
@@ -938,15 +971,49 @@ public struct Tournament: Identifiable, Codable, Hashable {
         return cfg.teamFee > 0 || cfg.freeAgentFee > 0
     }
 
-    public func validatePromoCode(_ rawCode: String, baseAmount: Double) -> (promo: TournamentPromoCode, discount: Double, finalAmount: Double)? {
+    public func evaluatePromoCode(
+        _ rawCode: String,
+        baseAmount: Double,
+        communityPromoCodes: [TournamentPromoCode] = []
+    ) -> (promo: TournamentPromoCode?, discount: Double, finalAmount: Double, source: String?, errorMessage: String?) {
         let cleaned = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !cleaned.isEmpty,
-              let promo = promoCodes.first(where: { $0.code.uppercased() == cleaned && $0.isAvailable }) else {
-            return nil
+        guard !cleaned.isEmpty else {
+            return (nil, 0, baseAmount, nil, "Please enter a promo code.")
         }
+
+        let matched: (promo: TournamentPromoCode, source: String)? = {
+            if let tPromo = promoCodes.first(where: { $0.code.uppercased() == cleaned }) {
+                return (tPromo, "tournament")
+            }
+            if let cPromo = communityPromoCodes.first(where: { $0.code.uppercased() == cleaned }) {
+                return (cPromo, "community")
+            }
+            return nil
+        }()
+
+        guard let found = matched else {
+            return (nil, 0, baseAmount, nil, "Invalid promo code.")
+        }
+        let promo = found.promo
+        if !promo.isActive {
+            return (nil, 0, baseAmount, found.source, "Promo code is currently paused.")
+        }
+        if promo.isExpired {
+            return (nil, 0, baseAmount, found.source, "Promo code has expired.")
+        }
+        if promo.isMaxedOut {
+            return (nil, 0, baseAmount, found.source, "Promo code has reached its usage limit.")
+        }
+
         let discount = promo.discountAmount(for: baseAmount)
         let finalAmount = max(0, ((baseAmount - discount) * 100).rounded() / 100.0)
-        return (promo, discount, finalAmount)
+        return (promo, discount, finalAmount, found.source, nil)
+    }
+
+    public func validatePromoCode(_ rawCode: String, baseAmount: Double) -> (promo: TournamentPromoCode, discount: Double, finalAmount: Double)? {
+        let eval = evaluatePromoCode(rawCode, baseAmount: baseAmount)
+        guard let promo = eval.promo else { return nil }
+        return (promo, eval.discount, eval.finalAmount)
     }
     
     public var effectiveTeamFormat: TournamentTeamFormat {

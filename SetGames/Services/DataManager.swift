@@ -2479,6 +2479,19 @@ public class DataManager: ObservableObject {
                 if t.status != existing.status {
                     existing.status = t.status
                 }
+                if t.communityId != nil {
+                    existing.communityId = t.communityId
+                    existing.communityName = t.communityName
+                }
+                if t.isMembersOnly {
+                    existing.isMembersOnly = true
+                }
+                if t.paymentConfig != nil {
+                    existing.paymentConfig = t.paymentConfig
+                }
+                if !t.promoCodes.isEmpty {
+                    existing.promoCodes = t.promoCodes
+                }
                 
                 // Merge registered teams without duplicate players
                 for tm in t.teams {
@@ -2590,6 +2603,80 @@ public class DataManager: ObservableObject {
         return newComm
     }
 
+    public func isCommunityAdmin(communityId: UUID, playerId: UUID? = nil) -> Bool {
+        guard let pid = playerId ?? currentUser?.id else { return false }
+        if let player = players.first(where: { $0.id == pid }), player.isRoot {
+            return true
+        }
+        guard let comm = communities.first(where: { $0.id == communityId }) else { return false }
+        return comm.isAdmin(playerId: pid)
+    }
+
+    @discardableResult
+    public func upsertCommunityPromoCode(communityId: UUID, promo: TournamentPromoCode) -> (success: Bool, message: String) {
+        guard isCommunityAdmin(communityId: communityId) else {
+            return (false, "Only community admins can manage promo codes.")
+        }
+        guard let idx = communities.firstIndex(where: { $0.id == communityId }) else {
+            return (false, "Community not found.")
+        }
+        let cleanCode = promo.code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !cleanCode.isEmpty else {
+            return (false, "Promo code cannot be empty.")
+        }
+        var updatedPromo = promo
+        updatedPromo.code = cleanCode
+
+        if let existingIdx = communities[idx].promoCodes.firstIndex(where: {
+            $0.id == updatedPromo.id || $0.code.caseInsensitiveCompare(cleanCode) == .orderedSame
+        }) {
+            communities[idx].promoCodes[existingIdx] = updatedPromo
+        } else {
+            communities[idx].promoCodes.insert(updatedPromo, at: 0)
+        }
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[idx])
+        return (true, "Saved promo code \(cleanCode).")
+    }
+
+    public func toggleCommunityPromoCodeActive(communityId: UUID, promoId: UUID) {
+        guard isCommunityAdmin(communityId: communityId),
+              let cIdx = communities.firstIndex(where: { $0.id == communityId }),
+              let pIdx = communities[cIdx].promoCodes.firstIndex(where: { $0.id == promoId }) else { return }
+        communities[cIdx].promoCodes[pIdx].isActive.toggle()
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[cIdx])
+    }
+
+    public func resetCommunityPromoCodeUses(communityId: UUID, promoId: UUID) {
+        guard isCommunityAdmin(communityId: communityId),
+              let cIdx = communities.firstIndex(where: { $0.id == communityId }),
+              let pIdx = communities[cIdx].promoCodes.firstIndex(where: { $0.id == promoId }) else { return }
+        communities[cIdx].promoCodes[pIdx].usedCount = 0
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[cIdx])
+    }
+
+    public func deleteCommunityPromoCode(communityId: UUID, promoId: UUID) {
+        guard isCommunityAdmin(communityId: communityId),
+              let cIdx = communities.firstIndex(where: { $0.id == communityId }) else { return }
+        communities[cIdx].promoCodes.removeAll { $0.id == promoId }
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[cIdx])
+    }
+
+    private func incrementPromoCodeUsageIfNeeded(usedCode: String?, tournamentIndex tIdx: Int) {
+        guard let trimmed = usedCode?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return }
+        if let pIdx = tournaments[tIdx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            tournaments[tIdx].promoCodes[pIdx].usedCount += 1
+        } else if let commId = tournaments[tIdx].communityId,
+                  let cIdx = communities.firstIndex(where: { $0.id == commId }),
+                  let cpIdx = communities[cIdx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            communities[cIdx].promoCodes[cpIdx].usedCount += 1
+            FirestoreService.shared.saveCommunity(communities[cIdx])
+        }
+    }
+
     // MARK: - Tournament Management API
     
     public func createTournament(
@@ -2694,10 +2781,7 @@ public class DataManager: ObservableObject {
             tournaments[idx].freeAgents.removeAll { $0.playerId == p5 }
         }
 
-        if let usedCode = promoCodeUsed?.trimmingCharacters(in: .whitespacesAndNewlines), !usedCode.isEmpty,
-           let pIdx = tournaments[idx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(usedCode) == .orderedSame }) {
-            tournaments[idx].promoCodes[pIdx].usedCount += 1
-        }
+        incrementPromoCodeUsageIfNeeded(usedCode: promoCodeUsed, tournamentIndex: idx)
         
         let newTeam = TournamentTeam(
             id: UUID(),
@@ -3077,10 +3161,7 @@ public class DataManager: ObservableObject {
         tournaments[idx].teams.removeAll { $0.containsPlayer(playerId) }
         tournaments[idx].freeAgents.removeAll { $0.playerId == playerId }
 
-        if let usedCode = promoCodeUsed?.trimmingCharacters(in: .whitespacesAndNewlines), !usedCode.isEmpty,
-           let pIdx = tournaments[idx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(usedCode) == .orderedSame }) {
-            tournaments[idx].promoCodes[pIdx].usedCount += 1
-        }
+        incrementPromoCodeUsageIfNeeded(usedCode: promoCodeUsed, tournamentIndex: idx)
         
         let fa = TournamentFreeAgent(
             id: UUID(),

@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.2";
+} from "./firebase-config.js?v=19.3";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -38,6 +38,7 @@ export function createDefaultNoAttitudeCommunity(founderId) {
     founderPlayerId: founderId || null,
     adminPlayerIds: founderId ? [founderId] : [],
     memberPlayerIds: founderId ? [founderId] : [],
+    promoCodes: [],
     createdAt: new Date().toISOString()
   };
 }
@@ -14682,18 +14683,39 @@ window.getTournamentBaseFee = function(t, mode) {
   return mode === "free_agent" ? (Number(cfg.freeAgentFee) || 0) : (Number(cfg.teamFee) || 0);
 };
 
+window.getPromoCodeStatus = function(promo) {
+  if (!promo) return { isExpired: false, isMaxedOut: false, isAvailable: false, label: "Invalid", color: "#dc2626", bg: "rgba(220,38,38,0.16)" };
+  const now = Date.now();
+  const expMs = promo.expiresAt ? new Date(promo.expiresAt).getTime() : null;
+  const isExpired = !!(expMs && !isNaN(expMs) && now > expMs);
+  const maxUses = Number(promo.maxUses) || 0;
+  const usedCount = Number(promo.usedCount) || 0;
+  const isMaxedOut = maxUses > 0 && usedCount >= maxUses;
+  const isActive = promo.isActive !== false;
+  if (!isActive) return { isExpired, isMaxedOut, isAvailable: false, label: "PAUSED", color: "#94a3b8", bg: "rgba(148,163,184,0.2)" };
+  if (isExpired) return { isExpired, isMaxedOut, isAvailable: false, label: "EXPIRED", color: "#dc2626", bg: "rgba(220,38,38,0.16)" };
+  if (isMaxedOut) return { isExpired, isMaxedOut, isAvailable: false, label: "MAXED OUT", color: "#ea580c", bg: "rgba(234,88,12,0.16)" };
+  return { isExpired, isMaxedOut, isAvailable: true, label: "ACTIVE", color: "#16a34a", bg: "rgba(22,163,74,0.16)" };
+};
+
 window.validateTournamentPromoCode = function(t, rawCode, baseAmount) {
   const cleaned = String(rawCode || "").trim().toUpperCase();
-  if (!cleaned || !t) return null;
-  const promo = (t.promoCodes || []).find(p => {
-    if (!p || p.isActive === false) return false;
-    if (String(p.code || "").trim().toUpperCase() !== cleaned) return false;
-    const maxUses = Number(p.maxUses) || 0;
-    const usedCount = Number(p.usedCount) || 0;
-    if (maxUses > 0 && usedCount >= maxUses) return false;
-    return true;
-  });
-  if (!promo) return null;
+  if (!cleaned || !t) return { ok: false, error: "Please enter a promo code." };
+
+  const comm = t.communityId ? (state.communities || []).find(c => isSamePlayer(c.id, t.communityId)) : null;
+  let promo = (t.promoCodes || []).find(p => p && String(p.code || "").trim().toUpperCase() === cleaned);
+  let source = promo ? "tournament" : null;
+  if (!promo && comm) {
+    promo = (comm.promoCodes || []).find(p => p && String(p.code || "").trim().toUpperCase() === cleaned);
+    if (promo) source = "community";
+  }
+
+  if (!promo) return { ok: false, error: "Invalid promo code." };
+  const st = window.getPromoCodeStatus(promo);
+  if (promo.isActive === false) return { ok: false, error: "Promo code is currently paused." };
+  if (st.isExpired) return { ok: false, error: "Promo code has expired." };
+  if (st.isMaxedOut) return { ok: false, error: "Promo code has reached its usage limit." };
+
   const dtype = String(promo.discountType || "percent").toLowerCase();
   const dval = Number(promo.discountValue) || 0;
   let discount = 0;
@@ -14706,7 +14728,25 @@ window.validateTournamentPromoCode = function(t, rawCode, baseAmount) {
     discount = Math.round(baseAmount * pct) / 100;
   }
   const finalAmount = Math.max(0, Math.round((baseAmount - discount) * 100) / 100);
-  return { promo, discount, finalAmount };
+  return { ok: true, promo, discount, finalAmount, source };
+};
+
+window.incrementPromoCodeUsageWeb = function(t, promoEval) {
+  if (!promoEval?.ok || !promoEval.promo?.code) return;
+  const cleaned = String(promoEval.promo.code).trim().toUpperCase();
+  if (promoEval.source === "community" && t.communityId) {
+    const comm = (state.communities || []).find(c => isSamePlayer(c.id, t.communityId));
+    const cPromo = comm ? (comm.promoCodes || []).find(p => String(p.code || "").trim().toUpperCase() === cleaned) : null;
+    if (cPromo) {
+      cPromo.usedCount = (Number(cPromo.usedCount) || 0) + 1;
+      saveCommunityToFirestore(comm);
+    }
+  } else {
+    const tPromo = (t.promoCodes || []).find(p => String(p.code || "").trim().toUpperCase() === cleaned);
+    if (tPromo) {
+      tPromo.usedCount = (Number(tPromo.usedCount) || 0) + 1;
+    }
+  }
 };
 
 window.applyTournamentSignUpPromo = function() {
@@ -14726,12 +14766,12 @@ window.applyTournamentSignUpPromo = function() {
     return;
   }
   const res = window.validateTournamentPromoCode(t, code, baseFee);
-  if (res) {
+  if (res.ok) {
     window.signUpAppliedPromo = res.promo;
     window.signUpPromoMsg = { ok: true, text: `✅ Applied ${res.promo.code}: Saved $${res.discount.toFixed(2)}!` };
   } else {
     window.signUpAppliedPromo = null;
-    window.signUpPromoMsg = { ok: false, text: "Invalid, inactive, or maxed-out promo code." };
+    window.signUpPromoMsg = { ok: false, text: res.error || "Invalid, expired, or maxed-out promo code." };
   }
   window.renderTournamentSignUpBody();
 };
@@ -14788,7 +14828,8 @@ window.renderTournamentSignUpBody = function() {
 
   const cfg = t.paymentConfig || {};
   const baseFee = window.getTournamentBaseFee(t, window.tournamentSignUpMode);
-  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoCheck = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoEval = (promoCheck && promoCheck.ok) ? promoCheck : null;
   const discountAmt = promoEval ? promoEval.discount : 0;
   const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
   const venmoHandle = window.cleanVenmoHandle(cfg.venmoHandle);
@@ -15111,17 +15152,15 @@ window.submitTournamentTeamRegistration = function(e) {
   }
 
   const baseFee = window.getTournamentBaseFee(t, "team");
-  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoCheck = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoEval = (promoCheck && promoCheck.ok) ? promoCheck : null;
   const discountAmt = promoEval ? promoEval.discount : 0;
   const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
   const payStatus = (baseFee > 0) ? (finalFee <= 0 ? "waived" : "pending") : "unpaid";
   const payMethod = (baseFee > 0) ? (finalFee <= 0 ? "promo" : (window.signUpPaymentMethod || "cash")) : null;
   const payRef = (document.getElementById("tourn-payment-ref")?.value || window.signUpPaymentRef || "").trim() || null;
 
-  if (promoEval?.promo?.code) {
-    const pObj = (t.promoCodes || []).find(p => String(p.code || "").toUpperCase() === promoEval.promo.code.toUpperCase());
-    if (pObj) pObj.usedCount = (Number(pObj.usedCount) || 0) + 1;
-  }
+  window.incrementPromoCodeUsageWeb(t, promoEval);
 
   const newTeam = {
     id: "team-" + Date.now(),
@@ -15318,17 +15357,15 @@ window.submitTournamentFreeAgentRegistration = function(e) {
   }
 
   const baseFee = window.getTournamentBaseFee(t, "free_agent");
-  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoCheck = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const promoEval = (promoCheck && promoCheck.ok) ? promoCheck : null;
   const discountAmt = promoEval ? promoEval.discount : 0;
   const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
   const payStatus = (baseFee > 0) ? (finalFee <= 0 ? "waived" : "pending") : "unpaid";
   const payMethod = (baseFee > 0) ? (finalFee <= 0 ? "promo" : (window.signUpPaymentMethod || "cash")) : null;
   const payRef = (document.getElementById("tourn-payment-ref")?.value || window.signUpPaymentRef || "").trim() || null;
 
-  if (promoEval?.promo?.code) {
-    const pObj = (t.promoCodes || []).find(p => String(p.code || "").toUpperCase() === promoEval.promo.code.toUpperCase());
-    if (pObj) pObj.usedCount = (Number(pObj.usedCount) || 0) + 1;
-  }
+  window.incrementPromoCodeUsageWeb(t, promoEval);
 
   t.freeAgents.push({
     id: "fa-" + Date.now(),
@@ -15392,11 +15429,12 @@ window.renderEditingTournamentPromoCodes = function() {
   container.innerHTML = list.map((p, idx) => {
     const badge = p.discountType === "free" ? "100% OFF (Free)" : (p.discountType === "fixed" ? `$${p.discountValue} OFF` : `${p.discountValue}% OFF`);
     const cap = p.maxUses ? ` (${p.usedCount || 0}/${p.maxUses} used)` : "";
+    const expStr = p.expiresAt ? ` • Exp ${new Date(p.expiresAt).toLocaleDateString()}` : "";
     return `
       <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.06);">
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <span style="font-size: 11px; font-weight: 800; color: #ea580c; background: rgba(234,88,12,0.16); padding: 2px 7px; border-radius: 6px;">${p.code}</span>
-          <span style="font-size: 11px;">${badge}${cap}</span>
+          <span style="font-size: 11px;">${badge}${cap}${expStr}</span>
         </div>
         <button type="button" onclick="window.removeEditingTournamentPromoCode(${idx})" style="background: none; border: none; color: #ef4444; cursor: pointer; font-size: 12px;">🗑️</button>
       </div>
@@ -15409,12 +15447,18 @@ window.addEditingTournamentPromoCode = function() {
   const typeEl = document.getElementById("new-tourn-promo-type");
   const valEl = document.getElementById("new-tourn-promo-val");
   const maxEl = document.getElementById("new-tourn-promo-max");
+  const expEl = document.getElementById("new-tourn-promo-expires");
   const code = (codeEl?.value || "").trim().toUpperCase();
   if (!code) return showToast("Enter a promo code first.");
   const discountType = typeEl?.value || "percent";
   const discountValue = discountType === "free" ? 100 : (parseFloat(valEl?.value) || 0);
   const maxUsesVal = parseInt(maxEl?.value);
   const maxUses = (!isNaN(maxUsesVal) && maxUsesVal > 0) ? maxUsesVal : null;
+  let expiresAt = null;
+  if (expEl?.value) {
+    const parsed = new Date(expEl.value);
+    if (!isNaN(parsed.getTime())) expiresAt = parsed.toISOString();
+  }
   window.editingTournamentPromoCodes = (window.editingTournamentPromoCodes || []).filter(p => p.code !== code);
   window.editingTournamentPromoCodes.push({
     id: "promo-" + Date.now(),
@@ -15423,9 +15467,11 @@ window.addEditingTournamentPromoCode = function() {
     discountValue,
     maxUses,
     usedCount: 0,
-    isActive: true
+    isActive: true,
+    expiresAt
   });
   if (codeEl) codeEl.value = "";
+  if (expEl) expEl.value = "";
   window.renderEditingTournamentPromoCodes();
 };
 
@@ -16445,6 +16491,47 @@ window.renderCommunityDetail = function() {
       </div>
     </div>
 
+    ${window.isCommunityAdminWeb(comm, state.currentUser) ? (() => {
+      const promos = Array.isArray(comm.promoCodes) ? comm.promoCodes : [];
+      return `
+        <div style="background: rgba(234,88,12,0.07); border: 1px solid rgba(234,88,12,0.25); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div style="font-size: 11px; font-weight: 800; color: #ea580c; text-transform: uppercase;">🎟️ Promo Code Management (Admin)</div>
+            <button type="button" onclick="window.openCommunityPromoModal('${comm.id}', null)" style="padding: 5px 10px; border-radius: 999px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: #ea580c; color: #fff;">+ New Code</button>
+          </div>
+          ${promos.length === 0 ? `
+            <div style="font-size: 12px; color: var(--text-muted, #94a3b8);">No promo codes yet. Create one with custom discounts, max uses, and expiration dates.</div>
+          ` : promos.map(promo => {
+            const st = window.getPromoCodeStatus(promo);
+            const disc = promo.discountType === 'free' ? '100% OFF (Free)' : (promo.discountType === 'fixed' ? `$${promo.discountValue} OFF` : `${promo.discountValue}% OFF`);
+            const usageStr = (Number(promo.maxUses) > 0) ? `${promo.usedCount || 0}/${promo.maxUses} uses` : `${promo.usedCount || 0} uses • Unlimited`;
+            const expStr = promo.expiresAt ? `Exp: ${new Date(promo.expiresAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'No expiration';
+            return `
+              <div style="background: rgba(15,23,42,0.35); border: 1px solid rgba(148,163,184,0.18); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span style="font-size: 12px; font-weight: 900; color: #ea580c; background: rgba(234,88,12,0.18); padding: 2px 8px; border-radius: 6px;">${promo.code}</span>
+                    <span style="font-size: 12px; font-weight: 700;">${disc}</span>
+                  </div>
+                  <span style="font-size: 9px; font-weight: 900; color: ${st.color}; background: ${st.bg}; padding: 2px 7px; border-radius: 999px;">${st.label}</span>
+                </div>
+                <div style="font-size: 11px; color: var(--text-muted, #94a3b8); display: flex; gap: 10px; flex-wrap: wrap;">
+                  <span>#️⃣ ${usageStr}</span>
+                  <span style="${st.isExpired ? 'color: #ef4444; font-weight: 700;' : ''}">⏱️ ${expStr}</span>
+                </div>
+                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px;">
+                  <button type="button" onclick="window.openCommunityPromoModal('${comm.id}', '${promo.id}')" style="padding: 4px 8px; border-radius: 6px; border: none; font-size: 11px; font-weight: 700; cursor: pointer; background: rgba(13,148,136,0.2); color: #2dd4bf;">Edit</button>
+                  <button type="button" onclick="window.toggleCommunityPromoActive('${comm.id}', '${promo.id}')" style="padding: 4px 8px; border-radius: 6px; border: none; font-size: 11px; font-weight: 700; cursor: pointer; background: rgba(234,88,12,0.2); color: #fb923c;">${promo.isActive === false ? 'Resume' : 'Pause'}</button>
+                  ${(Number(promo.usedCount) || 0) > 0 ? `<button type="button" onclick="window.resetCommunityPromoUses('${comm.id}', '${promo.id}')" style="padding: 4px 8px; border-radius: 6px; border: none; font-size: 11px; font-weight: 700; cursor: pointer; background: rgba(59,130,246,0.2); color: #60a5fa;">Reset Uses</button>` : ''}
+                  <button type="button" onclick="window.deleteCommunityPromoCode('${comm.id}', '${promo.id}')" style="margin-left: auto; background: none; border: none; color: #ef4444; font-size: 12px; cursor: pointer;">🗑️</button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    })() : ''}
+
     <div>
       <div style="font-size: 11px; font-weight: 800; color: #ea580c; text-transform: uppercase; margin-bottom: 6px;">🏆 Community Tournaments (${commTourneys.length})</div>
       ${commTourneys.length === 0 ? `
@@ -16558,4 +16645,125 @@ window.updateTournamentEntryPaymentStatus = function(tournamentId, kind, entryId
   pushTournamentsToDevice();
   window.renderTournamentDetail();
   showToast(`Payment status updated to ${newStatus}`);
+};
+
+window.isCommunityAdminWeb = function(comm, user) {
+  if (!comm || !user) return false;
+  if (isRootUser(user)) return true;
+  if (isSamePlayer(comm.founderPlayerId, user.id)) return true;
+  return (comm.adminPlayerIds || []).some(id => isSamePlayer(id, user.id));
+};
+
+window.openCommunityPromoModal = function(communityId, promoId) {
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm || !window.isCommunityAdminWeb(comm, state.currentUser)) {
+    return showToast("Only community admins can manage promo codes.");
+  }
+  const promo = promoId ? (comm.promoCodes || []).find(p => isSamePlayer(p.id, promoId)) : null;
+  document.getElementById("comm-promo-comm-id").value = comm.id;
+  document.getElementById("comm-promo-edit-id").value = promo ? promo.id : "";
+  document.getElementById("comm-promo-modal-title").innerText = promo ? "✏️ Edit Promo Code" : "🎟️ New Promo Code";
+  document.getElementById("comm-promo-code").value = promo ? promo.code : "";
+  const typeEl = document.getElementById("comm-promo-type");
+  typeEl.value = promo ? (promo.discountType || "percent") : "percent";
+  const valWrap = document.getElementById("comm-promo-val-wrap");
+  if (valWrap) valWrap.style.display = typeEl.value === "free" ? "none" : "block";
+  document.getElementById("comm-promo-val").value = promo ? String(promo.discountValue ?? 20) : "20";
+  document.getElementById("comm-promo-max-uses").value = (promo && Number(promo.maxUses) > 0) ? String(promo.maxUses) : "";
+  const expEl = document.getElementById("comm-promo-expires");
+  if (promo?.expiresAt) {
+    const d = new Date(promo.expiresAt);
+    const pad = n => String(n).padStart(2, "0");
+    expEl.value = !isNaN(d.getTime()) ? `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}` : "";
+  } else {
+    expEl.value = "";
+  }
+  document.getElementById("comm-promo-active").checked = promo ? promo.isActive !== false : true;
+  document.getElementById("community-promo-modal")?.classList.add("active");
+};
+
+window.closeCommunityPromoModal = function() {
+  document.getElementById("community-promo-modal")?.classList.remove("active");
+};
+
+window.submitCommunityPromoCode = function(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  const commId = document.getElementById("comm-promo-comm-id")?.value;
+  const editId = document.getElementById("comm-promo-edit-id")?.value;
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, commId));
+  if (!comm || !window.isCommunityAdminWeb(comm, state.currentUser)) {
+    return showToast("Only community admins can manage promo codes.");
+  }
+  const code = (document.getElementById("comm-promo-code")?.value || "").trim().toUpperCase();
+  if (!code) return showToast("Enter a promo code.");
+  const discountType = document.getElementById("comm-promo-type")?.value || "percent";
+  const discountValue = discountType === "free" ? 100 : (parseFloat(document.getElementById("comm-promo-val")?.value) || 0);
+  const maxRaw = parseInt(document.getElementById("comm-promo-max-uses")?.value);
+  const maxUses = (!isNaN(maxRaw) && maxRaw > 0) ? maxRaw : null;
+  const expVal = document.getElementById("comm-promo-expires")?.value;
+  let expiresAt = null;
+  if (expVal) {
+    const parsed = new Date(expVal);
+    if (!isNaN(parsed.getTime())) expiresAt = parsed.toISOString();
+  }
+  const isActive = document.getElementById("comm-promo-active")?.checked !== false;
+
+  comm.promoCodes = Array.isArray(comm.promoCodes) ? comm.promoCodes : [];
+  const existingIdx = comm.promoCodes.findIndex(p =>
+    (editId && isSamePlayer(p.id, editId)) || String(p.code || "").trim().toUpperCase() === code
+  );
+  const existing = existingIdx >= 0 ? comm.promoCodes[existingIdx] : null;
+  const newPromo = {
+    id: existing?.id || ((typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID().toUpperCase() : ("promo-" + Date.now())),
+    code,
+    discountType,
+    discountValue,
+    maxUses,
+    usedCount: existing?.usedCount || 0,
+    isActive,
+    expiresAt
+  };
+  if (existingIdx >= 0) {
+    comm.promoCodes[existingIdx] = newPromo;
+  } else {
+    comm.promoCodes.unshift(newPromo);
+  }
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  window.closeCommunityPromoModal();
+  window.renderCommunityDetail();
+  showToast(`🎟️ Saved promo code ${code}`);
+};
+
+window.toggleCommunityPromoActive = function(communityId, promoId) {
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm || !window.isCommunityAdminWeb(comm, state.currentUser)) return;
+  const promo = (comm.promoCodes || []).find(p => isSamePlayer(p.id, promoId));
+  if (!promo) return;
+  promo.isActive = (promo.isActive === false);
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  window.renderCommunityDetail();
+};
+
+window.resetCommunityPromoUses = function(communityId, promoId) {
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm || !window.isCommunityAdminWeb(comm, state.currentUser)) return;
+  const promo = (comm.promoCodes || []).find(p => isSamePlayer(p.id, promoId));
+  if (!promo) return;
+  promo.usedCount = 0;
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  window.renderCommunityDetail();
+  showToast(`Reset redemption count for ${promo.code}`);
+};
+
+window.deleteCommunityPromoCode = function(communityId, promoId) {
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm || !window.isCommunityAdminWeb(comm, state.currentUser)) return;
+  comm.promoCodes = (comm.promoCodes || []).filter(p => !isSamePlayer(p.id, promoId));
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  window.renderCommunityDetail();
+  showToast("Promo code deleted.");
 };

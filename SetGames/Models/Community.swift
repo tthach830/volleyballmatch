@@ -11,6 +11,7 @@ public struct Community: Identifiable, Codable, Hashable {
     public var founderPlayerId: UUID?
     public var adminPlayerIds: [UUID]
     public var memberPlayerIds: [UUID]
+    public var promoCodes: [TournamentPromoCode]
     public var createdAt: Date
 
     public static let noAttitudeId = UUID(uuidString: "A1B2C3D4-E5F6-47A8-9B0C-1D2E3F4A5B6C")!
@@ -42,6 +43,7 @@ public struct Community: Identifiable, Codable, Hashable {
         founderPlayerId: UUID? = nil,
         adminPlayerIds: [UUID] = [],
         memberPlayerIds: [UUID] = [],
+        promoCodes: [TournamentPromoCode] = [],
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -54,12 +56,13 @@ public struct Community: Identifiable, Codable, Hashable {
         self.founderPlayerId = founderPlayerId
         self.adminPlayerIds = adminPlayerIds
         self.memberPlayerIds = memberPlayerIds
+        self.promoCodes = promoCodes
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
         case id, rawId, name, tagline, description, homeBeach, icon
-        case founderPlayerId, adminPlayerIds, memberPlayerIds, createdAt
+        case founderPlayerId, adminPlayerIds, memberPlayerIds, promoCodes, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,6 +87,7 @@ public struct Community: Identifiable, Codable, Hashable {
         founderPlayerId = try? container.decodeIfPresent(UUID.self, forKey: .founderPlayerId)
         adminPlayerIds = (try? container.decodeIfPresent([UUID].self, forKey: .adminPlayerIds)) ?? []
         memberPlayerIds = (try? container.decodeIfPresent([UUID].self, forKey: .memberPlayerIds)) ?? []
+        promoCodes = (try? container.decodeIfPresent([TournamentPromoCode].self, forKey: .promoCodes)) ?? []
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 
