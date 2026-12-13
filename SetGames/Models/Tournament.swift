@@ -112,29 +112,208 @@ public enum TournamentTeamFormat: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+public struct TournamentPromoCode: Identifiable, Codable, Hashable {
+    public var id: UUID
+    public var code: String
+    public var discountType: String // "percent", "fixed", "free"
+    public var discountValue: Double
+    public var maxUses: Int?
+    public var usedCount: Int
+    public var isActive: Bool
+
+    public init(
+        id: UUID = UUID(),
+        code: String,
+        discountType: String = "percent",
+        discountValue: Double = 0,
+        maxUses: Int? = nil,
+        usedCount: Int = 0,
+        isActive: Bool = true
+    ) {
+        self.id = id
+        self.code = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self.discountType = discountType
+        self.discountValue = discountValue
+        self.maxUses = maxUses
+        self.usedCount = usedCount
+        self.isActive = isActive
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, code, discountType, discountValue, maxUses, usedCount, isActive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let uuid = try? container.decode(UUID.self, forKey: .id) {
+            id = uuid
+        } else if let str = try? container.decode(String.self, forKey: .id), let parsed = UUID(uuidString: str) {
+            id = parsed
+        } else {
+            id = UUID()
+        }
+        code = ((try? container.decode(String.self, forKey: .code)) ?? "").uppercased()
+        discountType = (try? container.decode(String.self, forKey: .discountType)) ?? "percent"
+        discountValue = (try? container.decode(Double.self, forKey: .discountValue)) ?? 0
+        maxUses = try? container.decodeIfPresent(Int.self, forKey: .maxUses)
+        usedCount = (try? container.decode(Int.self, forKey: .usedCount)) ?? 0
+        isActive = (try? container.decode(Bool.self, forKey: .isActive)) ?? true
+    }
+
+    public var isAvailable: Bool {
+        guard isActive && !code.isEmpty else { return false }
+        if let maxUses = maxUses, maxUses > 0, usedCount >= maxUses { return false }
+        return true
+    }
+
+    public func discountAmount(for baseAmount: Double) -> Double {
+        guard baseAmount > 0 else { return 0 }
+        switch discountType.lowercased() {
+        case "free":
+            return baseAmount
+        case "fixed":
+            return min(baseAmount, max(0, discountValue))
+        default: // "percent"
+            let pct = min(100, max(0, discountValue))
+            return (baseAmount * pct / 100.0 * 100).rounded() / 100.0
+        }
+    }
+
+    public var discountBadgeText: String {
+        switch discountType.lowercased() {
+        case "free": return "100% OFF (Free)"
+        case "fixed": return "$\(String(format: "%.0f", discountValue)) OFF"
+        default: return "\(String(format: "%.0f", discountValue))% OFF"
+        }
+    }
+}
+
+public struct TournamentPaymentConfig: Codable, Hashable {
+    public var isPaid: Bool
+    public var teamFee: Double
+    public var freeAgentFee: Double
+    public var venmoHandle: String?
+    public var zelleContact: String?
+    public var cardPaymentUrl: String?
+    public var paymentInstructions: String?
+
+    public init(
+        isPaid: Bool = false,
+        teamFee: Double = 0,
+        freeAgentFee: Double = 0,
+        venmoHandle: String? = nil,
+        zelleContact: String? = nil,
+        cardPaymentUrl: String? = nil,
+        paymentInstructions: String? = nil
+    ) {
+        self.isPaid = isPaid
+        self.teamFee = teamFee
+        self.freeAgentFee = freeAgentFee
+        self.venmoHandle = venmoHandle
+        self.zelleContact = zelleContact
+        self.cardPaymentUrl = cardPaymentUrl
+        self.paymentInstructions = paymentInstructions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case isPaid, teamFee, freeAgentFee, venmoHandle, zelleContact, cardPaymentUrl, paymentInstructions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isPaid = (try? container.decode(Bool.self, forKey: .isPaid)) ?? false
+        teamFee = (try? container.decode(Double.self, forKey: .teamFee)) ?? 0
+        freeAgentFee = (try? container.decode(Double.self, forKey: .freeAgentFee)) ?? 0
+        venmoHandle = try? container.decodeIfPresent(String.self, forKey: .venmoHandle)
+        zelleContact = try? container.decodeIfPresent(String.self, forKey: .zelleContact)
+        cardPaymentUrl = try? container.decodeIfPresent(String.self, forKey: .cardPaymentUrl)
+        paymentInstructions = try? container.decodeIfPresent(String.self, forKey: .paymentInstructions)
+    }
+
+    public var cleanVenmoHandle: String? {
+        guard let raw = venmoHandle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let stripped = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
+        let noSpaces = stripped.replacingOccurrences(of: " ", with: "")
+        return noSpaces.isEmpty ? nil : noSpaces
+    }
+
+    public func venmoPayURL(amount: Double, note: String) -> URL? {
+        guard let handle = cleanVenmoHandle else { return nil }
+        let encodedHandle = handle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? handle
+        let encodedNote = note.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let amtStr = String(format: "%.2f", max(0, amount))
+        return URL(string: "venmo://paycharge?txn=pay&recipients=\(encodedHandle)&amount=\(amtStr)&note=\(encodedNote)")
+    }
+
+    public func venmoWebURL(amount: Double, note: String) -> URL? {
+        guard let handle = cleanVenmoHandle else { return nil }
+        let encodedHandle = handle.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? handle
+        let encodedNote = note.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let amtStr = String(format: "%.2f", max(0, amount))
+        return URL(string: "https://venmo.com/\(encodedHandle)?txn=pay&amount=\(amtStr)&note=\(encodedNote)")
+    }
+
+    public var normalizedCardURL: URL? {
+        guard let raw = cardPaymentUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let urlString = raw.hasPrefix("http://") || raw.hasPrefix("https://") ? raw : "https://\(raw)"
+        return URL(string: urlString)
+    }
+
+    public var hasAnyPaymentMethod: Bool {
+        cleanVenmoHandle != nil ||
+        !(zelleContact?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ||
+        normalizedCardURL != nil
+    }
+}
+
 public struct TournamentFreeAgent: Identifiable, Codable, Hashable {
     public var id: UUID
     public var playerId: UUID
     public var division: TournamentDivisionCategory
     public var notes: String
     public var registeredAt: Date
+    public var paymentStatus: String
+    public var paymentMethod: String?
+    public var amountDue: Double
+    public var amountPaid: Double
+    public var discountAmount: Double
+    public var promoCodeUsed: String?
+    public var paymentReference: String?
+    public var paidAt: Date?
     
     public init(
         id: UUID = UUID(),
         playerId: UUID,
         division: TournamentDivisionCategory,
         notes: String = "",
-        registeredAt: Date = Date()
+        registeredAt: Date = Date(),
+        paymentStatus: String = "unpaid",
+        paymentMethod: String? = nil,
+        amountDue: Double = 0,
+        amountPaid: Double = 0,
+        discountAmount: Double = 0,
+        promoCodeUsed: String? = nil,
+        paymentReference: String? = nil,
+        paidAt: Date? = nil
     ) {
         self.id = id
         self.playerId = playerId
         self.division = division
         self.notes = notes
         self.registeredAt = registeredAt
+        self.paymentStatus = paymentStatus
+        self.paymentMethod = paymentMethod
+        self.amountDue = amountDue
+        self.amountPaid = amountPaid
+        self.discountAmount = discountAmount
+        self.promoCodeUsed = promoCodeUsed
+        self.paymentReference = paymentReference
+        self.paidAt = paidAt
     }
     
     enum CodingKeys: String, CodingKey {
         case id, playerId, division, notes, registeredAt
+        case paymentStatus, paymentMethod, amountDue, amountPaid, discountAmount, promoCodeUsed, paymentReference, paidAt
     }
     
     public init(from decoder: Decoder) throws {
@@ -156,6 +335,14 @@ public struct TournamentFreeAgent: Identifiable, Codable, Hashable {
         division = try container.decode(TournamentDivisionCategory.self, forKey: .division)
         notes = (try? container.decode(String.self, forKey: .notes)) ?? ""
         registeredAt = (try? container.decode(Date.self, forKey: .registeredAt)) ?? Date()
+        paymentStatus = (try? container.decode(String.self, forKey: .paymentStatus)) ?? "unpaid"
+        paymentMethod = try? container.decodeIfPresent(String.self, forKey: .paymentMethod)
+        amountDue = (try? container.decode(Double.self, forKey: .amountDue)) ?? 0
+        amountPaid = (try? container.decode(Double.self, forKey: .amountPaid)) ?? 0
+        discountAmount = (try? container.decode(Double.self, forKey: .discountAmount)) ?? 0
+        promoCodeUsed = try? container.decodeIfPresent(String.self, forKey: .promoCodeUsed)
+        paymentReference = try? container.decodeIfPresent(String.self, forKey: .paymentReference)
+        paidAt = try? container.decodeIfPresent(Date.self, forKey: .paidAt)
     }
 }
 
@@ -174,6 +361,14 @@ public struct TournamentTeam: Identifiable, Codable, Hashable {
     public var isConfirmed: Bool
     public var registeredAt: Date
     public var messages: [GameChatMessage]
+    public var paymentStatus: String
+    public var paymentMethod: String?
+    public var amountDue: Double
+    public var amountPaid: Double
+    public var discountAmount: Double
+    public var promoCodeUsed: String?
+    public var paymentReference: String?
+    public var paidAt: Date?
     
     public init(
         id: UUID = UUID(),
@@ -189,7 +384,15 @@ public struct TournamentTeam: Identifiable, Codable, Hashable {
         division: TournamentDivisionCategory,
         isConfirmed: Bool = true,
         registeredAt: Date = Date(),
-        messages: [GameChatMessage] = []
+        messages: [GameChatMessage] = [],
+        paymentStatus: String = "unpaid",
+        paymentMethod: String? = nil,
+        amountDue: Double = 0,
+        amountPaid: Double = 0,
+        discountAmount: Double = 0,
+        promoCodeUsed: String? = nil,
+        paymentReference: String? = nil,
+        paidAt: Date? = nil
     ) {
         self.id = id
         self.teamName = teamName
@@ -205,10 +408,19 @@ public struct TournamentTeam: Identifiable, Codable, Hashable {
         self.isConfirmed = isConfirmed
         self.registeredAt = registeredAt
         self.messages = messages
+        self.paymentStatus = paymentStatus
+        self.paymentMethod = paymentMethod
+        self.amountDue = amountDue
+        self.amountPaid = amountPaid
+        self.discountAmount = discountAmount
+        self.promoCodeUsed = promoCodeUsed
+        self.paymentReference = paymentReference
+        self.paidAt = paidAt
     }
     
     enum CodingKeys: String, CodingKey {
         case id, teamName, player1Id, player2Id, player3Id, player4Id, player5Id, seed, poolName, poolSeed, division, isConfirmed, registeredAt, messages
+        case paymentStatus, paymentMethod, amountDue, amountPaid, discountAmount, promoCodeUsed, paymentReference, paidAt
     }
     
     public init(from decoder: Decoder) throws {
@@ -260,6 +472,14 @@ public struct TournamentTeam: Identifiable, Codable, Hashable {
         isConfirmed = try container.decodeIfPresent(Bool.self, forKey: .isConfirmed) ?? true
         registeredAt = try container.decodeIfPresent(Date.self, forKey: .registeredAt) ?? Date()
         messages = (try? container.decode([GameChatMessage].self, forKey: .messages)) ?? []
+        paymentStatus = (try? container.decode(String.self, forKey: .paymentStatus)) ?? "unpaid"
+        paymentMethod = try? container.decodeIfPresent(String.self, forKey: .paymentMethod)
+        amountDue = (try? container.decode(Double.self, forKey: .amountDue)) ?? 0
+        amountPaid = (try? container.decode(Double.self, forKey: .amountPaid)) ?? 0
+        discountAmount = (try? container.decode(Double.self, forKey: .discountAmount)) ?? 0
+        promoCodeUsed = try? container.decodeIfPresent(String.self, forKey: .promoCodeUsed)
+        paymentReference = try? container.decodeIfPresent(String.self, forKey: .paymentReference)
+        paidAt = try? container.decodeIfPresent(Date.self, forKey: .paidAt)
     }
     
     public var allPlayerIds: [UUID] {
@@ -568,6 +788,11 @@ public struct Tournament: Identifiable, Codable, Hashable {
     public var teamFormat: TournamentTeamFormat
     public var playoffAdvanceMode: PlayoffAdvanceMode
     public var messages: [GameChatMessage]
+    public var communityId: UUID?
+    public var communityName: String?
+    public var isMembersOnly: Bool
+    public var paymentConfig: TournamentPaymentConfig?
+    public var promoCodes: [TournamentPromoCode]
     
     public init(
         id: UUID = UUID(),
@@ -588,7 +813,12 @@ public struct Tournament: Identifiable, Codable, Hashable {
         createdAt: Date = Date(),
         teamFormat: TournamentTeamFormat = .doubles2v2,
         playoffAdvanceMode: PlayoffAdvanceMode = .allTeams,
-        messages: [GameChatMessage] = []
+        messages: [GameChatMessage] = [],
+        communityId: UUID? = nil,
+        communityName: String? = nil,
+        isMembersOnly: Bool = false,
+        paymentConfig: TournamentPaymentConfig? = nil,
+        promoCodes: [TournamentPromoCode] = []
     ) {
         self.id = id
         self.rawId = rawId ?? id.uuidString
@@ -609,10 +839,16 @@ public struct Tournament: Identifiable, Codable, Hashable {
         self.teamFormat = teamFormat
         self.playoffAdvanceMode = playoffAdvanceMode
         self.messages = messages
+        self.communityId = communityId
+        self.communityName = communityName
+        self.isMembersOnly = isMembersOnly
+        self.paymentConfig = paymentConfig
+        self.promoCodes = promoCodes
     }
     
     enum CodingKeys: String, CodingKey {
         case id, rawId, title, hostPlayerId, coHostPlayerIds, date, location, courts, allowedDivisions, maxTeamsPerDivision, teams, freeAgents, matches, status, notes, createdAt, teamFormat, playoffAdvanceMode, messages
+        case communityId, communityName, isMembersOnly, paymentConfig, promoCodes
     }
     
     public init(from decoder: Decoder) throws {
@@ -686,6 +922,31 @@ public struct Tournament: Identifiable, Codable, Hashable {
         
         playoffAdvanceMode = (try? container.decode(PlayoffAdvanceMode.self, forKey: .playoffAdvanceMode)) ?? .allTeams
         messages = (try? container.decode([GameChatMessage].self, forKey: .messages)) ?? []
+        if let cRaw = try? container.decode(String.self, forKey: .communityId) {
+            communityId = UUID(uuidString: cRaw) ?? SetGame.parseUUID(from: cRaw)
+        } else {
+            communityId = try? container.decodeIfPresent(UUID.self, forKey: .communityId)
+        }
+        communityName = try? container.decodeIfPresent(String.self, forKey: .communityName)
+        isMembersOnly = (try? container.decode(Bool.self, forKey: .isMembersOnly)) ?? false
+        paymentConfig = try? container.decodeIfPresent(TournamentPaymentConfig.self, forKey: .paymentConfig)
+        promoCodes = (try? container.decode([TournamentPromoCode].self, forKey: .promoCodes)) ?? []
+    }
+
+    public var isPaidTournament: Bool {
+        guard let cfg = paymentConfig, cfg.isPaid else { return false }
+        return cfg.teamFee > 0 || cfg.freeAgentFee > 0
+    }
+
+    public func validatePromoCode(_ rawCode: String, baseAmount: Double) -> (promo: TournamentPromoCode, discount: Double, finalAmount: Double)? {
+        let cleaned = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !cleaned.isEmpty,
+              let promo = promoCodes.first(where: { $0.code.uppercased() == cleaned && $0.isAvailable }) else {
+            return nil
+        }
+        let discount = promo.discountAmount(for: baseAmount)
+        let finalAmount = max(0, ((baseAmount - discount) * 100).rounded() / 100.0)
+        return (promo, discount, finalAmount)
     }
     
     public var effectiveTeamFormat: TournamentTeamFormat {

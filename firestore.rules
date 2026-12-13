@@ -14,5 +14,8 @@ service cloud.firestore {
     match /tournaments/{document=**} {
       allow read, write: if true;
     }
+    match /communities/{document=**} {
+      allow read, write: if true;
+    }
   }
 }

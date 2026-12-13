@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 public struct TournamentSignUpSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @ObservedObject var dataManager: DataManager
     let tournament: Tournament
     let preselectedDivision: TournamentDivisionCategory?
@@ -34,6 +36,19 @@ public struct TournamentSignUpSheet: View {
     @State private var partnerSearchQuery: String = ""
     @State private var showAlert: Bool = false
     @State private var alertMessage: String = ""
+
+    // Community opt-in / gate
+    @State private var joinCommunityOptIn: Bool = true
+
+    // Payment & Promo checkout state
+    @State private var promoInput: String = ""
+    @State private var appliedPromo: TournamentPromoCode? = nil
+    @State private var promoDiscount: Double = 0
+    @State private var promoStatusMessage: String? = nil
+    @State private var promoStatusIsError: Bool = false
+    @State private var selectedPaymentMethod: String = "venmo"
+    @State private var paymentReference: String = ""
+    @State private var copiedZelleFeedback: Bool = false
     
     public enum RegistrationType: String, CaseIterable {
         case team = "2-Player Team"
@@ -64,6 +79,36 @@ public struct TournamentSignUpSheet: View {
     
     private var isDivisionAllowed: Bool {
         tournament.allowedDivisions.contains(selectedDivision)
+    }
+
+    private var communityObj: Community? {
+        dataManager.community(id: tournament.communityId)
+    }
+
+    private var isUserCommunityMember: Bool {
+        guard let cid = tournament.communityId else { return true }
+        return dataManager.isPlayerMember(of: cid)
+    }
+
+    private var isBlockedByMembersOnly: Bool {
+        tournament.communityId != nil && tournament.isMembersOnly && !isUserCommunityMember
+    }
+
+    private var baseEntryFee: Double {
+        guard let cfg = tournament.paymentConfig, cfg.isPaid else { return 0 }
+        return registrationType == .freeAgent ? cfg.freeAgentFee : cfg.teamFee
+    }
+
+    private var finalEntryFee: Double {
+        max(0, ((baseEntryFee - promoDiscount) * 100).rounded() / 100.0)
+    }
+
+    private var defaultPaymentMethodForTournament: String {
+        guard let cfg = tournament.paymentConfig else { return "cash" }
+        if cfg.cleanVenmoHandle != nil { return "venmo" }
+        if cfg.normalizedCardURL != nil { return "card" }
+        if !(cfg.zelleContact?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) { return "zelle" }
+        return "cash"
     }
     
     public var body: some View {
@@ -104,6 +149,78 @@ public struct TournamentSignUpSheet: View {
                     .cornerRadius(18)
                     .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
                     .padding(.horizontal)
+
+                    // COMMUNITY CARD (Opt-in or Members-Only Gate)
+                    if let cid = tournament.communityId {
+                        let commDisplayName = communityObj?.name ?? tournament.communityName ?? "No Attitude Beach Volleyball"
+                        let commIcon = communityObj?.icon ?? "🌴"
+                        VStack(alignment: .leading, spacing: 10) {
+                            if isUserCommunityMember {
+                                HStack(spacing: 8) {
+                                    Text(commIcon)
+                                        .font(.title3)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(commDisplayName)
+                                            .font(.subheadline.bold())
+                                            .foregroundColor(.white)
+                                        Text("✅ Verified Community Member")
+                                            .font(.caption2.bold())
+                                            .foregroundColor(.green)
+                                    }
+                                    Spacer()
+                                }
+                            } else if tournament.isMembersOnly {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Text("🔒")
+                                            .font(.title3)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Members-Only: \(commDisplayName)")
+                                                .font(.subheadline.bold())
+                                                .foregroundColor(.white)
+                                            Text("Join this community with 1 tap to unlock tournament registration.")
+                                                .font(.caption2)
+                                                .foregroundColor(.white.opacity(0.75))
+                                        }
+                                    }
+                                    Button {
+                                        dataManager.joinCommunity(communityId: cid)
+                                    } label: {
+                                        Text("Join \(commDisplayName)")
+                                            .font(.caption.bold())
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 10)
+                                            .background(Color.teal)
+                                            .foregroundColor(.white)
+                                            .cornerRadius(10)
+                                    }
+                                }
+                            } else {
+                                Toggle(isOn: $joinCommunityOptIn) {
+                                    HStack(spacing: 8) {
+                                        Text(commIcon)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("Join \(commDisplayName)")
+                                                .font(.subheadline.bold())
+                                                .foregroundColor(.white)
+                                            Text("Become a member when submitting signup")
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                    }
+                                }
+                                .tint(.teal)
+                            }
+                        }
+                        .padding(14)
+                        .background(Color(red: 0.12, green: 0.14, blue: 0.19))
+                        .cornerRadius(16)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16)
+                                .stroke(isBlockedByMembersOnly ? Color.purple.opacity(0.6) : Color.teal.opacity(0.35), lineWidth: 1)
+                        )
+                        .padding(.horizontal)
+                    }
                     
                     // SECTION 1: DIVISION SELECTION
                     VStack(alignment: .leading, spacing: 14) {
@@ -297,6 +414,174 @@ public struct TournamentSignUpSheet: View {
                             .padding(.horizontal)
                         }
                     }
+
+                    // SECTION 3: ENTRY FEE, PROMO CODE & PAYMENT
+                    if let cfg = tournament.paymentConfig, cfg.isPaid, baseEntryFee > 0 {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("3. ENTRY FEE & PAYMENT")
+                                .font(.system(size: 12, weight: .black))
+                                .foregroundColor(.orange)
+
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    Text(registrationType == .freeAgent ? "Free Agent Entry Fee" : "Team Entry Fee")
+                                        .font(.subheadline.bold())
+                                        .foregroundColor(.white)
+                                    Spacer()
+                                    if promoDiscount > 0 {
+                                        Text("$\(String(format: "%.2f", baseEntryFee))")
+                                            .font(.caption)
+                                            .strikethrough()
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text("$\(String(format: "%.2f", finalEntryFee))")
+                                        .font(.title3.weight(.black))
+                                        .foregroundColor(finalEntryFee == 0 ? .green : .orange)
+                                }
+
+                                // Promo Code Input
+                                HStack(spacing: 8) {
+                                    TextField("Promo Code", text: $promoInput)
+                                        .textInputAutocapitalization(.characters)
+                                        .autocorrectionDisabled()
+                                        .padding(10)
+                                        .background(Color.white.opacity(0.06))
+                                        .foregroundColor(.white)
+                                        .cornerRadius(10)
+
+                                    Button("Apply") {
+                                        applyPromoCode()
+                                    }
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(Color.orange.opacity(0.25))
+                                    .foregroundColor(.orange)
+                                    .cornerRadius(10)
+                                }
+
+                                if let msg = promoStatusMessage {
+                                    Text(msg)
+                                        .font(.caption.bold())
+                                        .foregroundColor(promoStatusIsError ? .red : .green)
+                                }
+
+                                if finalEntryFee > 0 {
+                                    Divider().background(Color.white.opacity(0.1))
+
+                                    Text("Select Payment Method")
+                                        .font(.caption.bold())
+                                        .foregroundColor(.secondary)
+
+                                    HStack(spacing: 8) {
+                                        if cfg.cleanVenmoHandle != nil {
+                                            paymentMethodChip(id: "venmo", title: "Venmo", icon: "dollarsign.circle.fill")
+                                        }
+                                        if cfg.normalizedCardURL != nil {
+                                            paymentMethodChip(id: "card", title: "Card", icon: "creditcard.fill")
+                                        }
+                                        if !(cfg.zelleContact?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                                            paymentMethodChip(id: "zelle", title: "Zelle", icon: "bolt.fill")
+                                        }
+                                        paymentMethodChip(id: "cash", title: "Beach/Cash", icon: "banknote.fill")
+                                    }
+
+                                    // Interactive Method Action Box
+                                    if selectedPaymentMethod == "venmo", let cleanHandle = cfg.cleanVenmoHandle {
+                                        Button {
+                                            let note = "\(tournament.title) - \(teamName.isEmpty ? (dataManager.currentUser?.name ?? "Entry") : teamName)"
+                                            if let appURL = cfg.venmoPayURL(amount: finalEntryFee, note: note) {
+                                                openURL(appURL) { accepted in
+                                                    if !accepted, let webURL = cfg.venmoWebURL(amount: finalEntryFee, note: note) {
+                                                        openURL(webURL)
+                                                    }
+                                                }
+                                            }
+                                        } label: {
+                                            HStack {
+                                                Image(systemName: "arrow.up.right.square.fill")
+                                                Text("Pay $\(String(format: "%.2f", finalEntryFee)) on Venmo (@\(cleanHandle))")
+                                                    .fontWeight(.bold)
+                                            }
+                                            .font(.caption)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 11)
+                                            .background(Color.blue)
+                                            .foregroundColor(.white)
+                                            .cornerRadius(10)
+                                        }
+                                    } else if selectedPaymentMethod == "card", let cardURL = cfg.normalizedCardURL {
+                                        Button {
+                                            openURL(cardURL)
+                                        } label: {
+                                            HStack {
+                                                Image(systemName: "creditcard.fill")
+                                                Text("Pay $\(String(format: "%.2f", finalEntryFee)) via Credit Card Link")
+                                                    .fontWeight(.bold)
+                                            }
+                                            .font(.caption)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 11)
+                                            .background(Color.indigo)
+                                            .foregroundColor(.white)
+                                            .cornerRadius(10)
+                                        }
+                                    } else if selectedPaymentMethod == "zelle", let zelle = cfg.zelleContact {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("Send $\(String(format: "%.2f", finalEntryFee)) via Zelle to:")
+                                                    .font(.caption2)
+                                                    .foregroundColor(.secondary)
+                                                Text(zelle)
+                                                    .font(.subheadline.bold())
+                                                    .foregroundColor(.white)
+                                            }
+                                            Spacer()
+                                            Button(copiedZelleFeedback ? "Copied ✓" : "Copy") {
+                                                UIPasteboard.general.string = zelle
+                                                copiedZelleFeedback = true
+                                            }
+                                            .font(.caption.bold())
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Color.purple.opacity(0.25))
+                                            .foregroundColor(.purple)
+                                            .cornerRadius(8)
+                                        }
+                                        .padding(10)
+                                        .background(Color.white.opacity(0.05))
+                                        .cornerRadius(10)
+                                    }
+
+                                    if let instr = cfg.paymentInstructions, !instr.isEmpty {
+                                        Text("Organizer Note: \(instr)")
+                                            .font(.caption2)
+                                            .foregroundColor(.white.opacity(0.75))
+                                    }
+
+                                    TextField("Payment ref / Venmo @ or last 4 digits (optional)", text: $paymentReference)
+                                        .padding(10)
+                                        .background(Color.white.opacity(0.06))
+                                        .foregroundColor(.white)
+                                        .cornerRadius(10)
+                                        .font(.caption)
+
+                                    Text("Registration submits as Pending Payment until the organizer verifies your payment.")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                } else {
+                                    Text("🎟️ 100% Covered by Promo Code — Registration will be marked Waived!")
+                                        .font(.caption.bold())
+                                        .foregroundColor(.green)
+                                }
+                            }
+                            .padding(14)
+                            .background(Color(red: 0.12, green: 0.14, blue: 0.19))
+                            .cornerRadius(16)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.orange.opacity(0.25), lineWidth: 1))
+                        }
+                        .padding(.horizontal)
+                    }
                     
                     // SUBMIT BUTTON
                     Button {
@@ -304,18 +589,18 @@ public struct TournamentSignUpSheet: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill")
-                            Text("Confirm Registration")
+                            Text(isBlockedByMembersOnly ? "Join Community Above First" : "Confirm Registration")
                                 .fontWeight(.heavy)
                         }
                         .font(.headline)
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(isDivisionAllowed ? Color.orange : Color.gray)
+                        .background((isDivisionAllowed && !isBlockedByMembersOnly) ? Color.orange : Color.gray)
                         .cornerRadius(16)
-                        .shadow(color: isDivisionAllowed ? Color.orange.opacity(0.4) : Color.clear, radius: 8, y: 4)
+                        .shadow(color: (isDivisionAllowed && !isBlockedByMembersOnly) ? Color.orange.opacity(0.4) : Color.clear, radius: 8, y: 4)
                     }
-                    .disabled(!isDivisionAllowed)
+                    .disabled(!isDivisionAllowed || isBlockedByMembersOnly)
                     .padding(.horizontal)
                     .padding(.top, 10)
                 }
@@ -371,6 +656,56 @@ public struct TournamentSignUpSheet: View {
             } message: {
                 Text(alertMessage)
             }
+            .onAppear {
+                selectedPaymentMethod = defaultPaymentMethodForTournament
+            }
+            .onChange(of: registrationType) { _ in
+                if let promo = appliedPromo {
+                    promoDiscount = promo.discountAmount(for: baseEntryFee)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func paymentMethodChip(id: String, title: String, icon: String) -> some View {
+        let isSelected = selectedPaymentMethod == id
+        Button {
+            selectedPaymentMethod = id
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11))
+                Text(title)
+                    .font(.caption2.bold())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isSelected ? Color.orange : Color.white.opacity(0.08))
+            .foregroundColor(isSelected ? .white : .white.opacity(0.8))
+            .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func applyPromoCode() {
+        let trimmed = promoInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            appliedPromo = nil
+            promoDiscount = 0
+            promoStatusMessage = nil
+            return
+        }
+        if let result = tournament.validatePromoCode(trimmed, baseAmount: baseEntryFee) {
+            appliedPromo = result.promo
+            promoDiscount = result.discount
+            promoStatusIsError = false
+            promoStatusMessage = "✅ Applied \(result.promo.code): Saved $\(String(format: "%.2f", result.discount))!"
+        } else {
+            appliedPromo = nil
+            promoDiscount = 0
+            promoStatusIsError = true
+            promoStatusMessage = "Invalid, inactive, or maxed-out promo code."
         }
     }
     
@@ -379,6 +714,16 @@ public struct TournamentSignUpSheet: View {
             alertMessage = "Please log in to sign up for tournaments."
             showAlert = true
             return
+        }
+
+        if let cid = tournament.communityId {
+            if tournament.isMembersOnly && !isUserCommunityMember {
+                alertMessage = "This is a members-only tournament. Please join the community first."
+                showAlert = true
+                return
+            } else if !isUserCommunityMember && joinCommunityOptIn {
+                dataManager.joinCommunity(communityId: cid, playerId: user.id)
+            }
         }
         
         guard let div = currentDivision, isDivisionAllowed else {
@@ -458,6 +803,16 @@ public struct TournamentSignUpSheet: View {
                 }
             }
             
+            let computedStatus: String = {
+                guard tournament.isPaidTournament && baseEntryFee > 0 else { return "unpaid" }
+                if finalEntryFee <= 0 { return "waived" }
+                return "pending"
+            }()
+            let computedMethod: String? = {
+                guard tournament.isPaidTournament && baseEntryFee > 0 else { return nil }
+                return finalEntryFee <= 0 ? "promo" : selectedPaymentMethod
+            }()
+
             dataManager.registerTeamForTournament(
                 tournamentId: tournament.id,
                 teamName: teamName,
@@ -465,14 +820,38 @@ public struct TournamentSignUpSheet: View {
                 player2Id: selectedPartner?.id,
                 player3Id: selectedPartner2?.id,
                 player4Id: selectedPartner3?.id,
-                division: div
+                division: div,
+                paymentStatus: computedStatus,
+                paymentMethod: computedMethod,
+                amountDue: finalEntryFee,
+                amountPaid: 0,
+                discountAmount: promoDiscount,
+                promoCodeUsed: appliedPromo?.code,
+                paymentReference: paymentReference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentReference.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         } else {
+            let computedStatus: String = {
+                guard tournament.isPaidTournament && baseEntryFee > 0 else { return "unpaid" }
+                if finalEntryFee <= 0 { return "waived" }
+                return "pending"
+            }()
+            let computedMethod: String? = {
+                guard tournament.isPaidTournament && baseEntryFee > 0 else { return nil }
+                return finalEntryFee <= 0 ? "promo" : selectedPaymentMethod
+            }()
+
             dataManager.registerFreeAgentForTournament(
                 tournamentId: tournament.id,
                 playerId: user.id,
                 division: div,
-                notes: freeAgentNotes
+                notes: freeAgentNotes,
+                paymentStatus: computedStatus,
+                paymentMethod: computedMethod,
+                amountDue: finalEntryFee,
+                amountPaid: 0,
+                discountAmount: promoDiscount,
+                promoCodeUsed: appliedPromo?.code,
+                paymentReference: paymentReference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentReference.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
         

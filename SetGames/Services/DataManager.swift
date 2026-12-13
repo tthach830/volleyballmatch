@@ -15,6 +15,7 @@ public class DataManager: ObservableObject {
     @Published public var players: [Player] = []
     @Published public var games: [SetGame] = []
     @Published public var tournaments: [Tournament] = []
+    @Published public var communities: [Community] = []
     @Published public var availabilitySlots: [AvailabilitySlot] = []
     @Published public var pickupQueue: [Player] = []
     @Published public var beachPickupQueues: [String: [Player]] = ["Main Beach": [], "Dream Inn": [], "Harbor Beach": []]
@@ -126,6 +127,7 @@ public class DataManager: ObservableObject {
         if !loadFromDisk() {
             loadMockCommunityData()
         }
+        ensureDefaultCommunitiesExist()
         if currentUser?.isRoot != true {
             self.isDemoModeEnabled = false
             UserDefaults.standard.set(false, forKey: "isDemoModeEnabled")
@@ -1973,6 +1975,12 @@ public class DataManager: ObservableObject {
                 self.tournaments = combined
                 self.reconcileTournamentStatsWithPlayers()
                 self.saveToDisk()
+            },
+            onCommunitiesUpdate: { [weak self] remoteCommunities in
+                guard let self = self else { return }
+                self.communities = remoteCommunities
+                self.ensureDefaultCommunitiesExist(syncIfCreated: false)
+                self.saveToDisk()
             }
         )
         
@@ -2405,6 +2413,7 @@ public class DataManager: ObservableObject {
     private var gamesFileURL: URL { documentsDirectory.appendingPathComponent("setgames_games.json") }
     private var slotsFileURL: URL { documentsDirectory.appendingPathComponent("setgames_slots.json") }
     private var tournamentsFileURL: URL { documentsDirectory.appendingPathComponent("setgames_tournaments.json") }
+    private var communitiesFileURL: URL { documentsDirectory.appendingPathComponent("setgames_communities.json") }
     private var userSessionKey: String { "setgames_current_user_id" }
     
     // MARK: - Tournament Deduplication
@@ -2505,6 +2514,82 @@ public class DataManager: ObservableObject {
         return result
     }
     
+    // MARK: - Community Management API
+
+    public func ensureDefaultCommunitiesExist(syncIfCreated: Bool = true) {
+        if !communities.contains(where: { $0.id == Community.noAttitudeId || $0.name.caseInsensitiveCompare("No Attitude Beach Volleyball") == .orderedSame }) {
+            let founderId = players.first(where: { $0.isRoot })?.id ?? currentUser?.id
+            let defaultComm = Community.defaultNoAttitude(founderId: founderId)
+            communities.insert(defaultComm, at: 0)
+            saveToDisk()
+            if syncIfCreated {
+                FirestoreService.shared.saveCommunity(defaultComm)
+            }
+        }
+    }
+
+    public func community(id: UUID?) -> Community? {
+        guard let id = id else { return nil }
+        return communities.first(where: { $0.id == id })
+    }
+
+    public func isPlayerMember(of communityId: UUID?, playerId: UUID? = nil) -> Bool {
+        guard let communityId = communityId,
+              let pid = playerId ?? currentUser?.id,
+              let comm = communities.first(where: { $0.id == communityId }) else { return false }
+        return comm.isMember(playerId: pid)
+    }
+
+    public func joinCommunity(communityId: UUID, playerId: UUID? = nil) {
+        guard let pid = playerId ?? currentUser?.id,
+              let idx = communities.firstIndex(where: { $0.id == communityId }) else { return }
+        if !communities[idx].memberPlayerIds.contains(pid) {
+            communities[idx].memberPlayerIds.append(pid)
+            saveToDisk()
+            FirestoreService.shared.saveCommunity(communities[idx])
+            postNotification(
+                title: "\(communities[idx].icon) Joined \(communities[idx].name)",
+                message: "Welcome to the community!",
+                type: .tournament
+            )
+        }
+    }
+
+    public func leaveCommunity(communityId: UUID, playerId: UUID? = nil) {
+        guard let pid = playerId ?? currentUser?.id,
+              let idx = communities.firstIndex(where: { $0.id == communityId }) else { return }
+        communities[idx].memberPlayerIds.removeAll { $0 == pid }
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[idx])
+    }
+
+    @discardableResult
+    public func createCommunity(
+        name: String,
+        tagline: String = "",
+        description: String = "",
+        homeBeach: String = "Harbor Beach",
+        icon: String = "🌴"
+    ) -> Community {
+        let founderId = currentUser?.id
+        let newComm = Community(
+            id: UUID(),
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            tagline: tagline.trimmingCharacters(in: .whitespacesAndNewlines),
+            description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+            homeBeach: homeBeach.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Harbor Beach" : homeBeach,
+            icon: icon.isEmpty ? "🌴" : icon,
+            founderPlayerId: founderId,
+            adminPlayerIds: founderId.map { [$0] } ?? [],
+            memberPlayerIds: founderId.map { [$0] } ?? [],
+            createdAt: Date()
+        )
+        communities.append(newComm)
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(newComm)
+        return newComm
+    }
+
     // MARK: - Tournament Management API
     
     public func createTournament(
@@ -2518,10 +2603,16 @@ public class DataManager: ObservableObject {
         teamFormat: TournamentTeamFormat = .doubles2v2,
         coHostPlayerIds: [UUID] = [],
         playoffAdvanceMode: PlayoffAdvanceMode = .allTeams,
+        communityId: UUID? = nil,
+        communityName: String? = nil,
+        isMembersOnly: Bool = false,
+        paymentConfig: TournamentPaymentConfig? = nil,
+        promoCodes: [TournamentPromoCode] = [],
         demoTeamCount: Int? = nil,
         demoDivision: TournamentDivisionCategory? = nil
     ) {
         let newId = UUID()
+        let resolvedCommName = communityName ?? community(id: communityId)?.name
         let t = Tournament(
             id: newId,
             rawId: newId.uuidString,
@@ -2540,7 +2631,12 @@ public class DataManager: ObservableObject {
             notes: notes,
             createdAt: Date(),
             teamFormat: teamFormat,
-            playoffAdvanceMode: playoffAdvanceMode
+            playoffAdvanceMode: playoffAdvanceMode,
+            communityId: communityId,
+            communityName: resolvedCommName,
+            isMembersOnly: isMembersOnly,
+            paymentConfig: paymentConfig,
+            promoCodes: promoCodes
         )
         tournaments.insert(t, at: 0)
         
@@ -2567,7 +2663,14 @@ public class DataManager: ObservableObject {
         player3Id: UUID? = nil,
         player4Id: UUID? = nil,
         player5Id: UUID? = nil,
-        division: TournamentDivisionCategory
+        division: TournamentDivisionCategory,
+        paymentStatus: String = "unpaid",
+        paymentMethod: String? = nil,
+        amountDue: Double = 0,
+        amountPaid: Double = 0,
+        discountAmount: Double = 0,
+        promoCodeUsed: String? = nil,
+        paymentReference: String? = nil
     ) {
         guard let idx = tournaments.firstIndex(where: { $0.id == tournamentId }) else { return }
         // Remove any prior team or free-agent registration for player1
@@ -2590,6 +2693,11 @@ public class DataManager: ObservableObject {
             tournaments[idx].teams.removeAll { $0.containsPlayer(p5) }
             tournaments[idx].freeAgents.removeAll { $0.playerId == p5 }
         }
+
+        if let usedCode = promoCodeUsed?.trimmingCharacters(in: .whitespacesAndNewlines), !usedCode.isEmpty,
+           let pIdx = tournaments[idx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(usedCode) == .orderedSame }) {
+            tournaments[idx].promoCodes[pIdx].usedCount += 1
+        }
         
         let newTeam = TournamentTeam(
             id: UUID(),
@@ -2600,7 +2708,15 @@ public class DataManager: ObservableObject {
             player4Id: player4Id,
             player5Id: player5Id,
             seed: tournaments[idx].teams(for: division).count + 1,
-            division: division
+            division: division,
+            paymentStatus: paymentStatus,
+            paymentMethod: paymentMethod,
+            amountDue: amountDue,
+            amountPaid: amountPaid,
+            discountAmount: discountAmount,
+            promoCodeUsed: promoCodeUsed,
+            paymentReference: paymentReference,
+            paidAt: (paymentStatus == "paid" || paymentStatus == "waived") ? Date() : nil
         )
         tournaments[idx].teams.append(newTeam)
         saveToDisk()
@@ -2948,17 +3064,37 @@ public class DataManager: ObservableObject {
         tournamentId: UUID,
         playerId: UUID,
         division: TournamentDivisionCategory,
-        notes: String = ""
+        notes: String = "",
+        paymentStatus: String = "unpaid",
+        paymentMethod: String? = nil,
+        amountDue: Double = 0,
+        amountPaid: Double = 0,
+        discountAmount: Double = 0,
+        promoCodeUsed: String? = nil,
+        paymentReference: String? = nil
     ) {
         guard let idx = tournaments.firstIndex(where: { $0.id == tournamentId }) else { return }
         tournaments[idx].teams.removeAll { $0.containsPlayer(playerId) }
         tournaments[idx].freeAgents.removeAll { $0.playerId == playerId }
+
+        if let usedCode = promoCodeUsed?.trimmingCharacters(in: .whitespacesAndNewlines), !usedCode.isEmpty,
+           let pIdx = tournaments[idx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(usedCode) == .orderedSame }) {
+            tournaments[idx].promoCodes[pIdx].usedCount += 1
+        }
         
         let fa = TournamentFreeAgent(
             id: UUID(),
             playerId: playerId,
             division: division,
-            notes: notes
+            notes: notes,
+            paymentStatus: paymentStatus,
+            paymentMethod: paymentMethod,
+            amountDue: amountDue,
+            amountPaid: amountPaid,
+            discountAmount: discountAmount,
+            promoCodeUsed: promoCodeUsed,
+            paymentReference: paymentReference,
+            paidAt: (paymentStatus == "paid" || paymentStatus == "waived") ? Date() : nil
         )
         tournaments[idx].freeAgents.append(fa)
         saveToDisk()
@@ -2969,6 +3105,70 @@ public class DataManager: ObservableObject {
             message: "You're in the free agent list for \(division.displayName)!",
             type: .tournament
         )
+    }
+
+    @discardableResult
+    public func updateTournamentTeamPaymentStatus(
+        tournamentId: UUID,
+        teamId: UUID,
+        status: String,
+        method: String? = nil,
+        amountPaid: Double? = nil,
+        reference: String? = nil
+    ) -> (success: Bool, message: String) {
+        guard let tIdx = tournaments.firstIndex(where: { $0.id == tournamentId }),
+              let teamIdx = tournaments[tIdx].teams.firstIndex(where: { $0.id == teamId }) else {
+            return (false, "Team or tournament not found.")
+        }
+        tournaments[tIdx].teams[teamIdx].paymentStatus = status
+        if let method = method { tournaments[tIdx].teams[teamIdx].paymentMethod = method }
+        if let reference = reference { tournaments[tIdx].teams[teamIdx].paymentReference = reference }
+        if status == "paid" {
+            tournaments[tIdx].teams[teamIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].teams[teamIdx].amountDue, tournaments[tIdx].paymentConfig?.teamFee ?? 0)
+            tournaments[tIdx].teams[teamIdx].paidAt = Date()
+        } else if status == "waived" {
+            tournaments[tIdx].teams[teamIdx].amountDue = 0
+            tournaments[tIdx].teams[teamIdx].amountPaid = 0
+            tournaments[tIdx].teams[teamIdx].paidAt = Date()
+        } else if status == "unpaid" || status == "pending" {
+            tournaments[tIdx].teams[teamIdx].amountPaid = 0
+            tournaments[tIdx].teams[teamIdx].paidAt = nil
+        }
+        saveToDisk()
+        FirestoreService.shared.saveTournament(tournaments[tIdx])
+        return (true, "Payment status updated.")
+    }
+
+    @discardableResult
+    public func updateTournamentFreeAgentPaymentStatus(
+        tournamentId: UUID,
+        freeAgentId: UUID,
+        status: String,
+        method: String? = nil,
+        amountPaid: Double? = nil,
+        reference: String? = nil
+    ) -> (success: Bool, message: String) {
+        guard let tIdx = tournaments.firstIndex(where: { $0.id == tournamentId }),
+              let faIdx = tournaments[tIdx].freeAgents.firstIndex(where: { $0.id == freeAgentId }) else {
+            return (false, "Free agent or tournament not found.")
+        }
+        tournaments[tIdx].freeAgents[faIdx].paymentStatus = status
+        if let method = method { tournaments[tIdx].freeAgents[faIdx].paymentMethod = method }
+        if let reference = reference { tournaments[tIdx].freeAgents[faIdx].paymentReference = reference }
+        if status == "paid" {
+            tournaments[tIdx].freeAgents[faIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].freeAgents[faIdx].amountDue, tournaments[tIdx].paymentConfig?.freeAgentFee ?? 0)
+            tournaments[tIdx].freeAgents[faIdx].paidAt = Date()
+        } else if status == "waived" {
+            tournaments[tIdx].freeAgents[faIdx].amountDue = 0
+            tournaments[tIdx].freeAgents[faIdx].amountPaid = 0
+            tournaments[tIdx].freeAgents[faIdx].paidAt = Date()
+        } else if status == "unpaid" || status == "pending" {
+            tournaments[tIdx].freeAgents[faIdx].amountPaid = 0
+            tournaments[tIdx].freeAgents[faIdx].paidAt = nil
+        }
+        saveToDisk()
+        FirestoreService.shared.saveTournament(tournaments[tIdx])
+        return (true, "Payment status updated.")
     }
     
     public func leaveTournament(tournamentId: UUID, playerId: UUID) {
@@ -3796,7 +3996,12 @@ public class DataManager: ObservableObject {
         notes: String,
         teamFormat: TournamentTeamFormat,
         coHostPlayerIds: [UUID]? = nil,
-        playoffAdvanceMode: PlayoffAdvanceMode? = nil
+        playoffAdvanceMode: PlayoffAdvanceMode? = nil,
+        communityId: UUID? = nil,
+        communityName: String? = nil,
+        isMembersOnly: Bool? = nil,
+        paymentConfig: TournamentPaymentConfig? = nil,
+        promoCodes: [TournamentPromoCode]? = nil
     ) -> (success: Bool, message: String) {
         guard let idx = tournaments.firstIndex(where: { 
             $0.id == id || 
@@ -3823,6 +4028,22 @@ public class DataManager: ObservableObject {
         }
         if let mode = playoffAdvanceMode {
             tournaments[idx].playoffAdvanceMode = mode
+        }
+        if let cid = communityId {
+            tournaments[idx].communityId = cid
+            tournaments[idx].communityName = communityName ?? community(id: cid)?.name
+        } else if communityName != nil {
+            tournaments[idx].communityId = nil
+            tournaments[idx].communityName = nil
+        }
+        if let membersOnly = isMembersOnly {
+            tournaments[idx].isMembersOnly = membersOnly
+        }
+        if let paymentConfig = paymentConfig {
+            tournaments[idx].paymentConfig = paymentConfig
+        }
+        if let promoCodes = promoCodes {
+            tournaments[idx].promoCodes = promoCodes
         }
         saveToDisk()
         FirestoreService.shared.saveTournament(tournaments[idx])
@@ -3985,6 +4206,9 @@ public class DataManager: ObservableObject {
         if let data = try? encoder.encode(tournaments) {
             try? data.write(to: tournamentsFileURL, options: .atomic)
         }
+        if let data = try? encoder.encode(communities) {
+            try? data.write(to: communitiesFileURL, options: .atomic)
+        }
         if let data = try? encoder.encode(availabilitySlots) {
             try? data.write(to: slotsFileURL, options: .atomic)
         }
@@ -4081,6 +4305,12 @@ public class DataManager: ObservableObject {
            let loadedSlots = try? decoder.decode([AvailabilitySlot].self, from: sData) {
             self.availabilitySlots = loadedSlots
         }
+
+        if let cData = try? Data(contentsOf: communitiesFileURL),
+           let loadedCommunities = try? decoder.decode([Community].self, from: cData) {
+            self.communities = loadedCommunities
+        }
+        ensureDefaultCommunitiesExist(syncIfCreated: false)
         
         if let savedUserIdString = UserDefaults.standard.string(forKey: userSessionKey),
            let savedUUID = UUID(uuidString: savedUserIdString) {

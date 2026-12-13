@@ -4,6 +4,7 @@ public struct CreateTournamentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var dataManager: DataManager
     let tournamentToEdit: Tournament?
+    let defaultCommunityId: UUID?
     
     @State private var title: String
     @State private var location: String
@@ -18,15 +19,34 @@ public struct CreateTournamentSheet: View {
     @State private var showCoHostPicker: Bool = false
     @State private var showAlert: Bool = false
     @State private var alertMessage: String = ""
+
+    // Community & Membership Options
+    @State private var selectedCommunityId: UUID?
+    @State private var isMembersOnly: Bool
+
+    // Payment & Promo Code Options
+    @State private var isPaid: Bool
+    @State private var teamFeeText: String
+    @State private var freeAgentFeeText: String
+    @State private var venmoHandle: String
+    @State private var zelleContact: String
+    @State private var cardPaymentUrl: String
+    @State private var paymentInstructions: String
+    @State private var promoCodes: [TournamentPromoCode]
+    @State private var newPromoCode: String = ""
+    @State private var newPromoDiscountType: String = "percent"
+    @State private var newPromoValueText: String = "20"
+    @State private var newPromoMaxUsesText: String = ""
     
     // Sample / Demo Tournament Options
     @State private var isDemoTournament: Bool = false
     @State private var demoTeamCount: Int = 4
     @State private var demoDivision: TournamentDivisionCategory = .coedNovice2v2
     
-    public init(dataManager: DataManager, tournamentToEdit: Tournament? = nil) {
+    public init(dataManager: DataManager, tournamentToEdit: Tournament? = nil, defaultCommunityId: UUID? = nil) {
         self.dataManager = dataManager
         self.tournamentToEdit = tournamentToEdit
+        self.defaultCommunityId = defaultCommunityId
         
         if let t = tournamentToEdit {
             _title = State(initialValue: t.title)
@@ -39,6 +59,16 @@ public struct CreateTournamentSheet: View {
             _selectedTeamFormat = State(initialValue: t.teamFormat)
             _selectedCoHostIds = State(initialValue: t.coHostPlayerIds)
             _playoffAdvanceMode = State(initialValue: t.playoffAdvanceMode)
+            _selectedCommunityId = State(initialValue: t.communityId)
+            _isMembersOnly = State(initialValue: t.isMembersOnly)
+            _isPaid = State(initialValue: t.paymentConfig?.isPaid ?? false)
+            _teamFeeText = State(initialValue: (t.paymentConfig?.teamFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.teamFee ?? 0) : "60")
+            _freeAgentFeeText = State(initialValue: (t.paymentConfig?.freeAgentFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.freeAgentFee ?? 0) : "30")
+            _venmoHandle = State(initialValue: t.paymentConfig?.venmoHandle ?? "")
+            _zelleContact = State(initialValue: t.paymentConfig?.zelleContact ?? "")
+            _cardPaymentUrl = State(initialValue: t.paymentConfig?.cardPaymentUrl ?? "")
+            _paymentInstructions = State(initialValue: t.paymentConfig?.paymentInstructions ?? "")
+            _promoCodes = State(initialValue: t.promoCodes)
         } else {
             _title = State(initialValue: "")
             _location = State(initialValue: "Main Beach")
@@ -50,6 +80,16 @@ public struct CreateTournamentSheet: View {
             _selectedTeamFormat = State(initialValue: .doubles2v2)
             _selectedCoHostIds = State(initialValue: [])
             _playoffAdvanceMode = State(initialValue: .allTeams)
+            _selectedCommunityId = State(initialValue: defaultCommunityId)
+            _isMembersOnly = State(initialValue: false)
+            _isPaid = State(initialValue: false)
+            _teamFeeText = State(initialValue: "60")
+            _freeAgentFeeText = State(initialValue: "30")
+            _venmoHandle = State(initialValue: "")
+            _zelleContact = State(initialValue: "")
+            _cardPaymentUrl = State(initialValue: "")
+            _paymentInstructions = State(initialValue: "")
+            _promoCodes = State(initialValue: [])
         }
     }
     
@@ -166,6 +206,139 @@ public struct CreateTournamentSheet: View {
                     }
                 }
                 
+                Section("Community & Access") {
+                    Picker("Host Community", selection: $selectedCommunityId) {
+                        Text("Open / No Community").tag(Optional<UUID>.none)
+                        ForEach(dataManager.communities) { comm in
+                            Text("\(comm.icon) \(comm.name)").tag(Optional(comm.id))
+                        }
+                    }
+
+                    if selectedCommunityId != nil {
+                        Toggle(isOn: $isMembersOnly) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Require Community Membership")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("Non-members must tap Join Community to register")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section("Entry Fee & Payments") {
+                    Toggle("Charge Entry Fee", isOn: $isPaid)
+                    if isPaid {
+                        HStack {
+                            Text("Team Fee ($)")
+                            Spacer()
+                            TextField("60", text: $teamFeeText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                        }
+                        HStack {
+                            Text("Free Agent Fee ($)")
+                            Spacer()
+                            TextField("30", text: $freeAgentFeeText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 90)
+                        }
+                        TextField("Venmo @Handle (optional)", text: $venmoHandle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Zelle Phone or Email (optional)", text: $zelleContact)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Credit Card Link (Stripe URL, optional)", text: $cardPaymentUrl)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Payment Note / Instructions (optional)", text: $paymentInstructions)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("PROMO CODES")
+                                .font(.caption2.bold())
+                                .foregroundColor(.orange)
+
+                            ForEach(promoCodes) { promo in
+                                HStack {
+                                    Text(promo.code)
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.orange.opacity(0.15))
+                                        .foregroundColor(.orange)
+                                        .cornerRadius(6)
+                                    Text(promo.discountBadgeText)
+                                        .font(.caption)
+                                    if let maxU = promo.maxUses, maxU > 0 {
+                                        Text("(\(promo.usedCount)/\(maxU) used)")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Button(role: .destructive) {
+                                        promoCodes.removeAll { $0.id == promo.id }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                TextField("Code (e.g. NOATTITUDE)", text: $newPromoCode)
+                                    .textInputAutocapitalization(.characters)
+                                    .autocorrectionDisabled()
+                                    .textFieldStyle(.roundedBorder)
+                                Picker("", selection: $newPromoDiscountType) {
+                                    Text("%").tag("percent")
+                                    Text("$").tag("fixed")
+                                    Text("Free").tag("free")
+                                }
+                                .labelsHidden()
+                                .frame(width: 72)
+
+                                if newPromoDiscountType != "free" {
+                                    TextField("Amt", text: $newPromoValueText)
+                                        .keyboardType(.decimalPad)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 55)
+                                }
+
+                                Button("Add") {
+                                    let code = newPromoCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                                    guard !code.isEmpty else { return }
+                                    let val = Double(newPromoValueText) ?? 0
+                                    let maxU = Int(newPromoMaxUsesText)
+                                    promoCodes.removeAll { $0.code == code }
+                                    promoCodes.append(
+                                        TournamentPromoCode(
+                                            code: code,
+                                            discountType: newPromoDiscountType,
+                                            discountValue: newPromoDiscountType == "free" ? 100 : val,
+                                            maxUses: maxU
+                                        )
+                                    )
+                                    newPromoCode = ""
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                                .disabled(newPromoCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+
+                            TextField("Optional Max Uses (blank = unlimited)", text: $newPromoMaxUsesText)
+                                .keyboardType(.numberPad)
+                                .font(.caption)
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+
                 Section("Format & Notes") {
                     TextEditor(text: $notes)
                         .frame(minHeight: 80)
@@ -261,6 +434,23 @@ public struct CreateTournamentSheet: View {
         let courts = courtsString.components(separatedBy: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+
+        let resolvedCommName: String = {
+            if let cid = selectedCommunityId {
+                return dataManager.community(id: cid)?.name ?? "No Attitude Beach Volleyball"
+            }
+            return ""
+        }()
+
+        let paymentConfig = TournamentPaymentConfig(
+            isPaid: isPaid,
+            teamFee: isPaid ? (Double(teamFeeText) ?? 0) : 0,
+            freeAgentFee: isPaid ? (Double(freeAgentFeeText) ?? 0) : 0,
+            venmoHandle: venmoHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : venmoHandle.trimmingCharacters(in: .whitespacesAndNewlines),
+            zelleContact: zelleContact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : zelleContact.trimmingCharacters(in: .whitespacesAndNewlines),
+            cardPaymentUrl: cardPaymentUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cardPaymentUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+            paymentInstructions: paymentInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
         
         if let existing = tournamentToEdit {
             let result = dataManager.updateTournament(
@@ -274,7 +464,12 @@ public struct CreateTournamentSheet: View {
                 notes: notes,
                 teamFormat: selectedTeamFormat,
                 coHostPlayerIds: selectedCoHostIds,
-                playoffAdvanceMode: playoffAdvanceMode
+                playoffAdvanceMode: playoffAdvanceMode,
+                communityId: selectedCommunityId,
+                communityName: resolvedCommName,
+                isMembersOnly: selectedCommunityId != nil ? isMembersOnly : false,
+                paymentConfig: paymentConfig,
+                promoCodes: isPaid ? promoCodes : []
             )
             if !result.success {
                 alertMessage = result.message
@@ -294,6 +489,11 @@ public struct CreateTournamentSheet: View {
                 teamFormat: selectedTeamFormat,
                 coHostPlayerIds: selectedCoHostIds,
                 playoffAdvanceMode: playoffAdvanceMode,
+                communityId: selectedCommunityId,
+                communityName: resolvedCommName.isEmpty ? nil : resolvedCommName,
+                isMembersOnly: selectedCommunityId != nil ? isMembersOnly : false,
+                paymentConfig: paymentConfig,
+                promoCodes: isPaid ? promoCodes : [],
                 demoTeamCount: isDemoTournament ? demoTeamCount : nil,
                 demoDivision: isDemoTournament ? chosenDiv : nil
             )

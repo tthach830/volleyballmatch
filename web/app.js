@@ -7,10 +7,13 @@ import {
   deleteSlotFromFirestore,
   saveTournamentToFirestore,
   deleteTournamentFromFirestore,
+  saveCommunityToFirestore,
+  deleteCommunityFromFirestore,
   subscribeToPlayers, 
   subscribeToGames, 
   subscribeToSlots,
   subscribeToTournaments,
+  subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
 } from "./firebase-config.js";
@@ -19,6 +22,25 @@ window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
 window.saveTournamentToFirestore = saveTournamentToFirestore;
 window.deleteTournamentFromFirestore = deleteTournamentFromFirestore;
+window.saveCommunityToFirestore = saveCommunityToFirestore;
+window.deleteCommunityFromFirestore = deleteCommunityFromFirestore;
+
+export const NO_ATTITUDE_COMMUNITY_ID = "A1B2C3D4-E5F6-47A8-9B0C-1D2E3F4A5B6C";
+export function createDefaultNoAttitudeCommunity(founderId) {
+  return {
+    id: NO_ATTITUDE_COMMUNITY_ID,
+    rawId: NO_ATTITUDE_COMMUNITY_ID,
+    name: "No Attitude Beach Volleyball",
+    tagline: "Good vibes only • Competitive & welcoming beach volleyball",
+    description: "Welcome to No Attitude Beach Volleyball! Join our community to connect with local players, sign up for community tournaments, and hit the sand with good vibes only.",
+    homeBeach: "Harbor Beach",
+    icon: "🌴",
+    founderPlayerId: founderId || null,
+    adminPlayerIds: founderId ? [founderId] : [],
+    memberPlayerIds: founderId ? [founderId] : [],
+    createdAt: new Date().toISOString()
+  };
+}
 
 // Register Service Worker for background Push Notifications
 if ("serviceWorker" in navigator) {
@@ -3834,6 +3856,7 @@ class AppState {
     let savedGames = null;
     let savedSlots = null;
     let savedTourns = null;
+    let savedCommunities = null;
     let savedNotifs = null;
     let savedUserId = null;
     let savedDeletedTourns = null;
@@ -3843,6 +3866,7 @@ class AppState {
       savedGames = JSON.parse(localStorage.getItem("setgames_games"));
       savedSlots = JSON.parse(localStorage.getItem("setgames_slots"));
       savedTourns = JSON.parse(localStorage.getItem("setgames_tournaments"));
+      savedCommunities = JSON.parse(localStorage.getItem("setgames_communities"));
       savedNotifs = JSON.parse(localStorage.getItem("setgames_notifications"));
       savedUserId = localStorage.getItem("setgames_current_user_id");
       savedDeletedTourns = JSON.parse(localStorage.getItem("setgames_deleted_tournament_ids") || "[]");
@@ -3885,6 +3909,7 @@ class AppState {
       !existingTournTitles.has((t.title || "").toLowerCase().trim())
     );
     this.tournaments = deduplicateTournaments([...loadedTourns, ...missingInitialTourns]).filter(t => !this.isTournamentDeleted(t));
+    this.communities = Array.isArray(savedCommunities) ? savedCommunities : [];
     this.notifications = Array.isArray(savedNotifs) ? savedNotifs : [
       {
         id: "notif-welcome",
@@ -3922,6 +3947,23 @@ class AppState {
         localStorage.removeItem("setgames_demo_mode");
       } catch (e) {}
     }
+
+    this.ensureDefaultCommunitiesExist(false);
+  }
+
+  ensureDefaultCommunitiesExist(syncIfCreated = true) {
+    this.communities = Array.isArray(this.communities) ? this.communities : [];
+    const exists = this.communities.some(c =>
+      String(c.id || "").toUpperCase() === NO_ATTITUDE_COMMUNITY_ID ||
+      String(c.name || "").trim().toLowerCase() === "no attitude beach volleyball"
+    );
+    if (!exists) {
+      const rootPlayer = (this.players || []).find(p => isRootUser(p)) || this.currentUser;
+      const comm = createDefaultNoAttitudeCommunity(rootPlayer?.id || null);
+      this.communities.unshift(comm);
+      this.saveLocal();
+      if (syncIfCreated) saveCommunityToFirestore(comm);
+    }
   }
 
   saveLocal() {
@@ -3930,6 +3972,7 @@ class AppState {
       localStorage.setItem("setgames_games", JSON.stringify(this.games));
       localStorage.setItem("setgames_slots", JSON.stringify(this.availabilitySlots));
       localStorage.setItem("setgames_tournaments", JSON.stringify(this.tournaments));
+      localStorage.setItem("setgames_communities", JSON.stringify(this.communities || []));
       localStorage.setItem("setgames_notifications", JSON.stringify(this.notifications || []));
       if (this.isDemoModeEnabled) {
         localStorage.setItem("setgames_demo_mode", "true");
@@ -4961,6 +5004,21 @@ export function renderTournamentCardHtml(t, currentUserId, index = 0) {
           ${isRegistered ? `
             <span style="font-size: 10px; font-weight: 800; background: rgba(34, 197, 94, 0.2); color: #4ade80; padding: 2px 7px; border-radius: 999px;">
               🟢 Reg
+            </span>
+          ` : ''}
+          ${t.communityName ? `
+            <span style="font-size: 10px; font-weight: 800; background: rgba(13, 148, 136, 0.22); color: #2dd4bf; padding: 2px 7px; border-radius: 999px;">
+              🌴 ${t.communityName}
+            </span>
+          ` : ''}
+          ${t.isMembersOnly ? `
+            <span style="font-size: 10px; font-weight: 800; background: rgba(168, 85, 247, 0.22); color: #c084fc; padding: 2px 7px; border-radius: 999px;">
+              🔒 Members
+            </span>
+          ` : ''}
+          ${(t.paymentConfig?.isPaid && Number(t.paymentConfig.teamFee) > 0) ? `
+            <span style="font-size: 10px; font-weight: 800; background: rgba(234, 179, 8, 0.2); color: #facc15; padding: 2px 7px; border-radius: 999px;">
+              💵 $${Number(t.paymentConfig.teamFee)}/team
             </span>
           ` : ''}
           <span style="font-size: 10px; font-weight: 800; background: rgba(8, 145, 178, 0.25); color: #22d3ee; padding: 2px 7px; border-radius: 999px;">
@@ -11699,11 +11757,26 @@ window.renderTournamentDetail = function() {
     headerContainer.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
         <div>
-          <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+          <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px; flex-wrap: wrap;">
             <div style="font-size: 11px; font-weight: 800; color: #ea580c; text-transform: uppercase;">BEACH TOURNAMENT</div>
             <div style="font-size: 11px; font-weight: 800; color: #0891b2; background: rgba(8,145,178,0.1); padding: 2px 8px; border-radius: 20px;">
               ${getEffectiveTournamentFormat(t) === '4v4' ? '🏐 4v4 Quads' : '👥 2v2 Doubles'}
             </div>
+            ${t.communityName ? `
+              <div style="font-size: 11px; font-weight: 800; color: #0d9488; background: rgba(13,148,136,0.12); padding: 2px 8px; border-radius: 20px;">
+                🌴 ${t.communityName}
+              </div>
+            ` : ''}
+            ${t.isMembersOnly ? `
+              <div style="font-size: 11px; font-weight: 800; color: #9333ea; background: rgba(147,51,234,0.12); padding: 2px 8px; border-radius: 20px;">
+                🔒 Members Only
+              </div>
+            ` : ''}
+            ${(t.paymentConfig?.isPaid && Number(t.paymentConfig.teamFee) > 0) ? `
+              <div style="font-size: 11px; font-weight: 800; color: #b45309; background: rgba(234,179,8,0.18); padding: 2px 8px; border-radius: 20px;">
+                💵 $${Number(t.paymentConfig.teamFee)}/team
+              </div>
+            ` : ''}
           </div>
           <h2 style="font-size: 18px; font-weight: 800; margin: 2px 0 4px 0; color: var(--text-main, #0f172a);">${t.title}</h2>
           <div style="font-size: 12px; color: var(--text-muted, #64748b);">
@@ -12223,8 +12296,39 @@ window.renderTournamentDetail = function() {
       </div>
     `;
   } else if (window.activeTournamentSubTab === "roster") {
+    const isPaidTourn = !!(t.paymentConfig?.isPaid && (Number(t.paymentConfig.teamFee) > 0 || Number(t.paymentConfig.freeAgentFee) > 0));
+    const settledTeamsCount = divTeams.filter(tm => tm.paymentStatus === "paid" || tm.paymentStatus === "waived").length;
+    const totalCollected = divTeams.reduce((sum, tm) => sum + (tm.paymentStatus === "paid" ? Math.max(Number(tm.amountPaid) || 0, Number(tm.amountDue) || 0) : 0), 0)
+      + divFreeAgents.reduce((sum, fa) => sum + (fa.paymentStatus === "paid" ? Math.max(Number(fa.amountPaid) || 0, Number(fa.amountDue) || 0) : 0), 0);
+
+    const renderPaymentBadge = (entry) => {
+      if (!isPaidTourn) return '';
+      const status = entry.paymentStatus || 'unpaid';
+      const label = status === 'paid' ? '✅ Paid' : status === 'waived' ? '🎟️ Waived' : status === 'pending' ? '⏳ Pending' : '💳 Unpaid';
+      const css = status === 'paid'
+        ? 'background: rgba(22,163,74,0.15); color: #16a34a;'
+        : status === 'waived'
+        ? 'background: rgba(13,148,136,0.15); color: #0d9488;'
+        : status === 'pending'
+        ? 'background: rgba(234,88,12,0.15); color: #ea580c;'
+        : 'background: rgba(220,38,38,0.15); color: #dc2626;';
+      const promoChip = entry.promoCodeUsed ? `<span style="font-size: 9px; font-weight: 800; color: #ea580c; margin-left: 4px;">${entry.promoCodeUsed}</span>` : '';
+      return `<span style="font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 8px; ${css}">${label}</span>${promoChip}`;
+    };
+
     bodyContainer.innerHTML = `
       <div style="display: flex; flex-direction: column; gap: 16px;">
+        ${isPaidTourn ? `
+          <div style="display: flex; justify-content: space-between; align-items: center; background: var(--surface, #ffffff); border: 1px solid rgba(234,88,12,0.25); border-radius: 12px; padding: 10px 14px;">
+            <div>
+              <div style="font-size: 10px; font-weight: 900; color: #ea580c; text-transform: uppercase;">💵 Entry Payments</div>
+              <div style="font-size: 12px; font-weight: 700; color: var(--text-main, #0f172a);">${settledTeamsCount}/${divTeams.length} teams settled • $${Math.round(totalCollected)} collected</div>
+            </div>
+            <div style="font-size: 11px; font-weight: 800; color: #16a34a; background: rgba(22,163,74,0.12); padding: 4px 10px; border-radius: 8px;">
+              $${Number(t.paymentConfig.teamFee)}/team
+            </div>
+          </div>
+        ` : ''}
         <!-- Teams List -->
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -12290,10 +12394,12 @@ window.renderTournamentDetail = function() {
                     <div style="display: flex; align-items: center; gap: 10px;">
                       <span style="font-size: 12px; font-weight: 900; color: #ea580c; width: 24px;">#${team.seed || (idx + 1)}</span>
                       <div>
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                           <span style="font-size: 14px; font-weight: 700; color: var(--text-main, #0f172a); cursor: pointer;" onclick="window.showTeamRosterModal('${t.id}', '${team.id}')" title="View Team Roster">${team.teamName}</span>
                           ${team.poolName ? `<span style="font-size: 10px; font-weight: 800; color: #0284c7; background: rgba(2,132,199,0.1); padding: 1px 6px; border-radius: 8px;">${team.poolName}</span>` : ''}
+                          ${renderPaymentBadge(team)}
                         </div>
+                        ${(isPaidTourn && team.paymentReference) ? `<div style="font-size: 10px; color: var(--text-muted, #64748b); margin-top: 2px;">Ref: ${team.paymentReference}</div>` : ''}
                         <div style="font-size: 11px; color: var(--text-muted, #64748b);">
                           ${playerLine1}
                         </div>
@@ -12321,6 +12427,14 @@ window.renderTournamentDetail = function() {
                         <button type="button" class="btn btn-outline" style="padding: 4px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; border-radius: 8px;" onclick="window.openEditTeamModal('${t.id}', '${team.id}')" title="Edit Team & Players">
                           ✏️ Edit
                         </button>
+                      ` : ''}
+                      ${(isPaidTourn && isHost) ? `
+                        <select aria-label="Payment Status" onchange="window.updateTournamentEntryPaymentStatus('${t.id}', 'team', '${team.id}', this.value)" style="font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(22,163,74,0.35); background: var(--surface, #ffffff); color: var(--text-main, #0f172a); cursor: pointer;">
+                          <option value="unpaid" ${(team.paymentStatus || 'unpaid') === 'unpaid' ? 'selected' : ''}>💳 Unpaid</option>
+                          <option value="pending" ${team.paymentStatus === 'pending' ? 'selected' : ''}>⏳ Pending</option>
+                          <option value="paid" ${team.paymentStatus === 'paid' ? 'selected' : ''}>✅ Paid</option>
+                          <option value="waived" ${team.paymentStatus === 'waived' ? 'selected' : ''}>🎟️ Waived</option>
+                        </select>
                       ` : ''}
                       ${isHost ? `
                         <button type="button" class="btn btn-outline" style="color: #ef4444; border-color: #fca5a5; padding: 4px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; border-radius: 8px;" onclick="window.removeTournamentTeam('${t.id}', '${team.id}')" title="Remove Team">
@@ -12352,7 +12466,10 @@ window.renderTournamentDetail = function() {
                   <div style="display: flex; justify-content: space-between; align-items: center; background: var(--surface, #ffffff); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 8px 12px;">
                     <div style="display: flex; align-items: center; gap: 8px;">
                       <div>
-                        <div style="font-size: 13px; font-weight: 700; color: var(--text-main, #0f172a);">${p ? getPlayerDisplayName(p) : 'Beach Player'}</div>
+                        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                          <div style="font-size: 13px; font-weight: 700; color: var(--text-main, #0f172a);">${p ? getPlayerDisplayName(p) : 'Beach Player'}</div>
+                          ${renderPaymentBadge(fa)}
+                        </div>
                         ${fa.notes ? `<div style="font-size: 11px; color: var(--text-muted, #64748b); font-style: italic;">"${fa.notes}"</div>` : ''}
                       </div>
                     </div>
@@ -12360,6 +12477,22 @@ window.renderTournamentDetail = function() {
                       <span style="font-size: 11px; font-weight: 800; background: rgba(2, 132, 199, 0.1); color: #0284c7; padding: 2px 8px; border-radius: 999px;">
                         ${p?.rating || 'B'}
                       </span>
+                      ${(isPaidTourn && isHost) ? `
+                        <select aria-label="Free Agent Payment Status" onchange="window.updateTournamentEntryPaymentStatus('${t.id}', 'freeAgent', '${fa.id}', this.value)" style="font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(22,163,74,0.35); background: var(--surface, #ffffff); color: var(--text-main, #0f172a); cursor: pointer;">
+                          <option value="unpaid" ${(fa.paymentStatus || 'unpaid') === 'unpaid' ? 'selected' : ''}>💳 Unpaid</option>
+                          <option value="pending" ${fa.paymentStatus === 'pending' ? 'selected' : ''}>⏳ Pending</option>
+                          <option value="paid" ${fa.paymentStatus === 'paid' ? 'selected' : ''}>✅ Paid</option>
+                          <option value="waived" ${fa.paymentStatus === 'waived' ? 'selected' : ''}>🎟️ Waived</option>
+                        </select>
+                      ` : ''}
+                      ${(isPaidTourn && isHost) ? `
+                        <select aria-label="Payment Status" onchange="window.updateTournamentEntryPaymentStatus('${t.id}', 'team', '${team.id}', this.value)" style="font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(22,163,74,0.35); background: var(--surface, #ffffff); color: var(--text-main, #0f172a); cursor: pointer;">
+                          <option value="unpaid" ${(team.paymentStatus || 'unpaid') === 'unpaid' ? 'selected' : ''}>💳 Unpaid</option>
+                          <option value="pending" ${team.paymentStatus === 'pending' ? 'selected' : ''}>⏳ Pending</option>
+                          <option value="paid" ${team.paymentStatus === 'paid' ? 'selected' : ''}>✅ Paid</option>
+                          <option value="waived" ${team.paymentStatus === 'waived' ? 'selected' : ''}>🎟️ Waived</option>
+                        </select>
+                      ` : ''}
                       ${isHost ? `
                         <button type="button" class="btn btn-outline" style="color: #ef4444; border-color: #fca5a5; padding: 4px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; border-radius: 8px;" onclick="window.removeTournamentFreeAgent('${t.id}', '${fa.playerId}')" title="Remove Free Agent">
                           🗑️
@@ -14513,6 +14646,14 @@ window.openTournamentSignUpModal = function(tournamentId) {
     if (!window.activeTournamentDivision || !allowed.includes(window.activeTournamentDivision)) {
       window.activeTournamentDivision = allowed[0];
     }
+    const cfg = t.paymentConfig || {};
+    window.signUpAppliedPromo = null;
+    window.signUpPromoInput = "";
+    window.signUpPromoMsg = null;
+    window.signUpPaymentRef = "";
+    window.signUpPaymentMethod = window.cleanVenmoHandle(cfg.venmoHandle)
+      ? "venmo"
+      : (cfg.cardPaymentUrl ? "card" : (cfg.zelleContact ? "zelle" : "cash"));
   }
   const modal = document.getElementById("tournament-signup-modal");
   if (!modal) return;
@@ -14522,6 +14663,85 @@ window.openTournamentSignUpModal = function(tournamentId) {
 
 window.closeTournamentSignUpModal = function() {
   document.getElementById("tournament-signup-modal")?.classList.remove("active");
+};
+
+window.cleanVenmoHandle = function(raw) {
+  const s = String(raw || "").trim().replace(/^@/, "").replace(/\s+/g, "");
+  return s || null;
+};
+
+window.getTournamentBaseFee = function(t, mode) {
+  const cfg = t?.paymentConfig;
+  if (!cfg || !cfg.isPaid) return 0;
+  return mode === "free_agent" ? (Number(cfg.freeAgentFee) || 0) : (Number(cfg.teamFee) || 0);
+};
+
+window.validateTournamentPromoCode = function(t, rawCode, baseAmount) {
+  const cleaned = String(rawCode || "").trim().toUpperCase();
+  if (!cleaned || !t) return null;
+  const promo = (t.promoCodes || []).find(p => {
+    if (!p || p.isActive === false) return false;
+    if (String(p.code || "").trim().toUpperCase() !== cleaned) return false;
+    const maxUses = Number(p.maxUses) || 0;
+    const usedCount = Number(p.usedCount) || 0;
+    if (maxUses > 0 && usedCount >= maxUses) return false;
+    return true;
+  });
+  if (!promo) return null;
+  const dtype = String(promo.discountType || "percent").toLowerCase();
+  const dval = Number(promo.discountValue) || 0;
+  let discount = 0;
+  if (dtype === "free") {
+    discount = baseAmount;
+  } else if (dtype === "fixed") {
+    discount = Math.min(baseAmount, Math.max(0, dval));
+  } else {
+    const pct = Math.min(100, Math.max(0, dval));
+    discount = Math.round(baseAmount * pct) / 100;
+  }
+  const finalAmount = Math.max(0, Math.round((baseAmount - discount) * 100) / 100);
+  return { promo, discount, finalAmount };
+};
+
+window.applyTournamentSignUpPromo = function() {
+  const targetId = window.signUpTournamentId ? String(window.signUpTournamentId).trim() : "";
+  const t = (state.tournaments || []).find(item =>
+    (item.id && String(item.id).trim() === targetId) ||
+    (item.rawId && String(item.rawId).trim() === targetId)
+  );
+  if (!t) return;
+  const code = document.getElementById("tourn-promo-input")?.value?.trim() || "";
+  window.signUpPromoInput = code;
+  const baseFee = window.getTournamentBaseFee(t, window.tournamentSignUpMode);
+  if (!code) {
+    window.signUpAppliedPromo = null;
+    window.signUpPromoMsg = null;
+    window.renderTournamentSignUpBody();
+    return;
+  }
+  const res = window.validateTournamentPromoCode(t, code, baseFee);
+  if (res) {
+    window.signUpAppliedPromo = res.promo;
+    window.signUpPromoMsg = { ok: true, text: `✅ Applied ${res.promo.code}: Saved $${res.discount.toFixed(2)}!` };
+  } else {
+    window.signUpAppliedPromo = null;
+    window.signUpPromoMsg = { ok: false, text: "Invalid, inactive, or maxed-out promo code." };
+  }
+  window.renderTournamentSignUpBody();
+};
+
+window.setSignUpPaymentMethod = function(method) {
+  window.signUpPaymentMethod = method;
+  window.renderTournamentSignUpBody();
+};
+
+window.copySignUpZelleContact = async function(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`📋 Copied Zelle: ${text}`);
+  } catch (e) {
+    showToast(`Zelle: ${text}`);
+  }
 };
 
 window.tournamentSignUpMode = "team"; // 'team' or 'free_agent'
@@ -14553,6 +14773,75 @@ window.renderTournamentSignUpBody = function() {
   const is4v4 = (divConf.teamSize === 4 || currentDiv.includes("4v4") || getEffectiveTournamentFormat(t) === "4v4");
   const teamLabel = is4v4 ? "4-Player Team" : "2-Player Team";
   const isNovice = currentDiv.toLowerCase().includes("novice");
+
+  const commObj = t.communityId ? (state.communities || []).find(c => isSamePlayer(c.id, t.communityId)) : null;
+  const commName = commObj?.name || t.communityName || "No Attitude Beach Volleyball";
+  const commIcon = commObj?.icon || "🌴";
+  const isMember = !t.communityId || window.isPlayerCommunityMember(t.communityId, user?.id);
+  const isBlockedByMembersOnly = !!(t.communityId && t.isMembersOnly && !isMember);
+
+  const cfg = t.paymentConfig || {};
+  const baseFee = window.getTournamentBaseFee(t, window.tournamentSignUpMode);
+  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const discountAmt = promoEval ? promoEval.discount : 0;
+  const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
+  const venmoHandle = window.cleanVenmoHandle(cfg.venmoHandle);
+  const zelleContact = (cfg.zelleContact || "").trim();
+  const cardUrlRaw = (cfg.cardPaymentUrl || "").trim();
+  const cardUrl = cardUrlRaw ? (/^https?:\/\//i.test(cardUrlRaw) ? cardUrlRaw : `https://${cardUrlRaw}`) : null;
+  const selectedMethod = window.signUpPaymentMethod || (venmoHandle ? "venmo" : cardUrl ? "card" : zelleContact ? "zelle" : "cash");
+  const payNote = encodeURIComponent(`${t.title || "Tournament"} - ${user?.name || "Player"}`);
+  const venmoPayHref = venmoHandle ? `https://venmo.com/${encodeURIComponent(venmoHandle)}?txn=pay&amount=${finalFee.toFixed(2)}&note=${payNote}` : null;
+
+  const buildCheckoutHtml = () => {
+    if (!cfg.isPaid || baseFee <= 0) return "";
+    return `
+      <div style="background: rgba(234,88,12,0.08); border: 1px solid rgba(234,88,12,0.28); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="font-size: 12px; font-weight: 800; color: #ea580c;">💵 ENTRY FEE & PAYMENT</span>
+          <div style="display: flex; align-items: baseline; gap: 6px;">
+            ${discountAmt > 0 ? `<span style="font-size: 12px; text-decoration: line-through; color: var(--text-muted, #94a3b8);">$${baseFee.toFixed(2)}</span>` : ""}
+            <span style="font-size: 17px; font-weight: 900; color: ${finalFee === 0 ? "#16a34a" : "#ea580c"};">$${finalFee.toFixed(2)}</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px;">
+          <input type="text" id="tourn-promo-input" value="${window.signUpPromoInput || ""}" placeholder="Promo Code (optional)" class="form-input" style="flex: 1; padding: 8px 10px; border-radius: 8px; text-transform: uppercase; font-size: 12px;">
+          <button type="button" onclick="window.applyTournamentSignUpPromo()" class="btn btn-outline" style="padding: 8px 14px; font-size: 12px; font-weight: 800; color: #ea580c; border-color: rgba(234,88,12,0.4);">Apply</button>
+        </div>
+        ${window.signUpPromoMsg ? `<div style="font-size: 11px; font-weight: 700; color: ${window.signUpPromoMsg.ok ? "#16a34a" : "#dc2626"};">${window.signUpPromoMsg.text}</div>` : ""}
+        ${finalFee > 0 ? `
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            ${venmoHandle ? `<button type="button" onclick="window.setSignUpPaymentMethod('venmo')" style="padding: 6px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: ${selectedMethod === 'venmo' ? '#ea580c' : 'rgba(148,163,184,0.18)'}; color: ${selectedMethod === 'venmo' ? '#fff' : 'inherit'};">💸 Venmo</button>` : ""}
+            ${cardUrl ? `<button type="button" onclick="window.setSignUpPaymentMethod('card')" style="padding: 6px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: ${selectedMethod === 'card' ? '#ea580c' : 'rgba(148,163,184,0.18)'}; color: ${selectedMethod === 'card' ? '#fff' : 'inherit'};">💳 Credit Card</button>` : ""}
+            ${zelleContact ? `<button type="button" onclick="window.setSignUpPaymentMethod('zelle')" style="padding: 6px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: ${selectedMethod === 'zelle' ? '#ea580c' : 'rgba(148,163,184,0.18)'}; color: ${selectedMethod === 'zelle' ? '#fff' : 'inherit'};">⚡ Zelle</button>` : ""}
+            <button type="button" onclick="window.setSignUpPaymentMethod('cash')" style="padding: 6px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: ${selectedMethod === 'cash' ? '#ea580c' : 'rgba(148,163,184,0.18)'}; color: ${selectedMethod === 'cash' ? '#fff' : 'inherit'};">💵 Cash / Beach</button>
+          </div>
+          ${selectedMethod === "venmo" && venmoPayHref ? `
+            <a href="${venmoPayHref}" target="_blank" rel="noopener noreferrer" style="display: block; text-align: center; padding: 10px; border-radius: 8px; background: #008cff; color: #ffffff; font-size: 12px; font-weight: 800; text-decoration: none;">
+              Pay $${finalFee.toFixed(2)} via Venmo (@${venmoHandle}) ↗
+            </a>
+          ` : ""}
+          ${selectedMethod === "card" && cardUrl ? `
+            <a href="${cardUrl}" target="_blank" rel="noopener noreferrer" style="display: block; text-align: center; padding: 10px; border-radius: 8px; background: #4f46e5; color: #ffffff; font-size: 12px; font-weight: 800; text-decoration: none;">
+              Pay $${finalFee.toFixed(2)} via Credit Card Link ↗
+            </a>
+          ` : ""}
+          ${selectedMethod === "zelle" && zelleContact ? `
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; background: rgba(147,51,234,0.12);">
+              <div>
+                <div style="font-size: 10px; color: var(--text-muted, #94a3b8);">Send $${finalFee.toFixed(2)} via Zelle to:</div>
+                <div style="font-size: 12px; font-weight: 800;">${zelleContact}</div>
+              </div>
+              <button type="button" onclick="window.copySignUpZelleContact('${zelleContact.replace(/'/g, "\\'")}')" style="padding: 5px 10px; border-radius: 6px; border: none; background: #7e22ce; color: #fff; font-size: 11px; font-weight: 800; cursor: pointer;">Copy</button>
+            </div>
+          ` : ""}
+          ${cfg.paymentInstructions ? `<div style="font-size: 11px; color: var(--text-muted, #94a3b8);">Note: ${cfg.paymentInstructions}</div>` : ""}
+          <input type="text" id="tourn-payment-ref" value="${window.signUpPaymentRef || ""}" oninput="window.signUpPaymentRef = this.value" placeholder="Payment ref / Venmo @handle (optional)" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; font-size: 12px;">
+          <div style="font-size: 10px; color: var(--text-muted, #94a3b8);">Entry registers as Pending Payment until verified by the host.</div>
+        ` : `<div style="font-size: 12px; font-weight: 800; color: #16a34a;">🎟️ 100% covered by promo code — Registration will be Waived!</div>`}
+      </div>
+    `;
+  };
 
   // Filter eligible partners based on rating for Novice divisions
   const partners = (state.players || []).filter(p => {
@@ -14606,6 +14895,37 @@ window.renderTournamentSignUpBody = function() {
         ` : ''}
       </div>
 
+      <!-- Community Card (Opt-in or Members-Only Gate) -->
+      ${t.communityId ? `
+        <div style="background: rgba(13,148,136,0.09); border: 1px solid ${isBlockedByMembersOnly ? 'rgba(147,51,234,0.5)' : 'rgba(13,148,136,0.35)'}; border-radius: 12px; padding: 12px;">
+          ${isMember ? `
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span style="font-size: 18px;">${commIcon}</span>
+              <div>
+                <div style="font-size: 13px; font-weight: 800; color: var(--text-main, #0f172a);">${commName}</div>
+                <div style="font-size: 11px; font-weight: 700; color: #16a34a;">✅ Verified Community Member</div>
+              </div>
+            </div>
+          ` : isBlockedByMembersOnly ? `
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <div style="font-size: 13px; font-weight: 800; color: #9333ea;">🔒 Members-Only: ${commName}</div>
+              <div style="font-size: 11px; color: var(--text-muted, #64748b);">Join ${commName} with 1 tap to unlock tournament registration.</div>
+              <button type="button" onclick="window.joinCommunityWeb('${t.communityId}'); window.renderTournamentSignUpBody();" class="btn btn-primary" style="background: #0d9488; border: none; padding: 9px; font-size: 12px; font-weight: 800; border-radius: 8px; cursor: pointer;">
+                Join ${commName}
+              </button>
+            </div>
+          ` : `
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="tourn-join-community-optin" checked style="accent-color: #0d9488;">
+              <div>
+                <div style="font-size: 13px; font-weight: 800; color: var(--text-main, #0f172a);">${commIcon} Join ${commName}</div>
+                <div style="font-size: 11px; color: var(--text-muted, #64748b);">Become a community member when you register</div>
+              </div>
+            </label>
+          `}
+        </div>
+      ` : ''}
+
       <!-- Registration Type Toggle -->
       <div class="ios-segmented-control">
         <button type="button" class="ios-segment-btn ${window.tournamentSignUpMode === 'team' ? 'active' : ''}" onclick="window.setTournamentSignUpMode('team')">
@@ -14652,8 +14972,10 @@ window.renderTournamentSignUpBody = function() {
             ${isNovice ? '<br><b style="color: #16a34a;">* Strict anti-sandbagging: Players rated Intermediate or higher cannot register in Novice divisions.</b>' : ''}
           </div>
 
-          <button type="submit" class="btn btn-primary" style="margin-top: 8px; font-weight: 800; padding: 12px;">
-            Confirm Team Registration
+          ${buildCheckoutHtml()}
+
+          <button type="submit" ${isBlockedByMembersOnly ? 'disabled' : ''} class="btn btn-primary" style="margin-top: 8px; font-weight: 800; padding: 12px; ${isBlockedByMembersOnly ? 'opacity: 0.5; cursor: not-allowed;' : ''}">
+            ${isBlockedByMembersOnly ? 'Join Community Above First' : 'Confirm Team Registration'}
           </button>
         </form>
       ` : `
@@ -14667,8 +14989,10 @@ window.renderTournamentSignUpBody = function() {
             You will be added to the public Free Agent list for ${currentDiv}. Other players and the host can pair up with you!
           </div>
 
-          <button type="submit" class="btn btn-primary" style="margin-top: 8px; font-weight: 800; padding: 12px; background: #0284c7;">
-            Join Free Agent List
+          ${buildCheckoutHtml()}
+
+          <button type="submit" ${isBlockedByMembersOnly ? 'disabled' : ''} class="btn btn-primary" style="margin-top: 8px; font-weight: 800; padding: 12px; background: #0284c7; ${isBlockedByMembersOnly ? 'opacity: 0.5; cursor: not-allowed;' : ''}">
+            ${isBlockedByMembersOnly ? 'Join Community Above First' : 'Join Free Agent List'}
           </button>
         </form>
       `}
@@ -14768,6 +15092,31 @@ window.submitTournamentTeamRegistration = function(e) {
   t.teams = (t.teams || []).filter(tm => tm.player1Id !== state.currentUser.id && tm.player2Id !== state.currentUser.id && tm.player3Id !== state.currentUser.id && tm.player4Id !== state.currentUser.id && tm.player5Id !== state.currentUser.id);
   t.freeAgents = (t.freeAgents || []).filter(fa => fa.playerId !== state.currentUser.id);
 
+  if (t.communityId) {
+    const isCommMember = window.isPlayerCommunityMember(t.communityId, state.currentUser.id);
+    if (t.isMembersOnly && !isCommMember) {
+      alert("This is a members-only tournament. Please join the community first.");
+      return;
+    }
+    const optIn = document.getElementById("tourn-join-community-optin");
+    if (!isCommMember && optIn && optIn.checked) {
+      window.joinCommunityWeb(t.communityId);
+    }
+  }
+
+  const baseFee = window.getTournamentBaseFee(t, "team");
+  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const discountAmt = promoEval ? promoEval.discount : 0;
+  const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
+  const payStatus = (baseFee > 0) ? (finalFee <= 0 ? "waived" : "pending") : "unpaid";
+  const payMethod = (baseFee > 0) ? (finalFee <= 0 ? "promo" : (window.signUpPaymentMethod || "cash")) : null;
+  const payRef = (document.getElementById("tourn-payment-ref")?.value || window.signUpPaymentRef || "").trim() || null;
+
+  if (promoEval?.promo?.code) {
+    const pObj = (t.promoCodes || []).find(p => String(p.code || "").toUpperCase() === promoEval.promo.code.toUpperCase());
+    if (pObj) pObj.usedCount = (Number(pObj.usedCount) || 0) + 1;
+  }
+
   const newTeam = {
     id: "team-" + Date.now(),
     teamName,
@@ -14777,7 +15126,15 @@ window.submitTournamentTeamRegistration = function(e) {
     player4Id: partner4Id || null,
     player5Id: partner5Id || null,
     seed: (t.teams.filter(tm => tm.division === currentDiv).length) + 1,
-    division: currentDiv
+    division: currentDiv,
+    paymentStatus: payStatus,
+    paymentMethod: payMethod,
+    amountDue: finalFee,
+    amountPaid: 0,
+    discountAmount: discountAmt,
+    promoCodeUsed: promoEval ? promoEval.promo.code : null,
+    paymentReference: payRef,
+    paidAt: payStatus === "waived" ? new Date().toISOString() : null
   };
 
   t.teams.push(newTeam);
@@ -14942,11 +15299,44 @@ window.submitTournamentFreeAgentRegistration = function(e) {
   t.teams = (t.teams || []).filter(tm => tm.player1Id !== state.currentUser.id && tm.player2Id !== state.currentUser.id && tm.player3Id !== state.currentUser.id && tm.player4Id !== state.currentUser.id && tm.player5Id !== state.currentUser.id);
   t.freeAgents = (t.freeAgents || []).filter(fa => fa.playerId !== state.currentUser.id);
 
+  if (t.communityId) {
+    const isCommMember = window.isPlayerCommunityMember(t.communityId, state.currentUser.id);
+    if (t.isMembersOnly && !isCommMember) {
+      alert("This is a members-only tournament. Please join the community first.");
+      return;
+    }
+    const optIn = document.getElementById("tourn-join-community-optin");
+    if (!isCommMember && optIn && optIn.checked) {
+      window.joinCommunityWeb(t.communityId);
+    }
+  }
+
+  const baseFee = window.getTournamentBaseFee(t, "free_agent");
+  const promoEval = window.signUpAppliedPromo ? window.validateTournamentPromoCode(t, window.signUpAppliedPromo.code, baseFee) : null;
+  const discountAmt = promoEval ? promoEval.discount : 0;
+  const finalFee = Math.max(0, Math.round((baseFee - discountAmt) * 100) / 100);
+  const payStatus = (baseFee > 0) ? (finalFee <= 0 ? "waived" : "pending") : "unpaid";
+  const payMethod = (baseFee > 0) ? (finalFee <= 0 ? "promo" : (window.signUpPaymentMethod || "cash")) : null;
+  const payRef = (document.getElementById("tourn-payment-ref")?.value || window.signUpPaymentRef || "").trim() || null;
+
+  if (promoEval?.promo?.code) {
+    const pObj = (t.promoCodes || []).find(p => String(p.code || "").toUpperCase() === promoEval.promo.code.toUpperCase());
+    if (pObj) pObj.usedCount = (Number(pObj.usedCount) || 0) + 1;
+  }
+
   t.freeAgents.push({
     id: "fa-" + Date.now(),
     playerId: state.currentUser.id,
     division: currentDiv,
-    notes
+    notes,
+    paymentStatus: payStatus,
+    paymentMethod: payMethod,
+    amountDue: finalFee,
+    amountPaid: 0,
+    discountAmount: discountAmt,
+    promoCodeUsed: promoEval ? promoEval.promo.code : null,
+    paymentReference: payRef,
+    paidAt: payStatus === "waived" ? new Date().toISOString() : null
   });
 
   state.saveLocal();
@@ -14959,7 +15349,86 @@ window.submitTournamentFreeAgentRegistration = function(e) {
   window.renderTournamentsList();
 };
 
-window.openCreateTournamentModal = function() {
+window.editingTournamentPromoCodes = [];
+
+window.populateTournamentCommunitySelect = function(selectedId) {
+  const sel = document.getElementById("new-tourn-community");
+  if (!sel) return;
+  const comms = state.communities || [];
+  sel.innerHTML = `<option value="">Open / No Community</option>` + comms.map(c =>
+    `<option value="${c.id}" ${selectedId && isSamePlayer(c.id, selectedId) ? 'selected' : ''}>${c.icon || '🌴'} ${c.name}</option>`
+  ).join("");
+  if (selectedId) sel.value = selectedId;
+  window.toggleTournamentCommunityOptions();
+};
+
+window.toggleTournamentCommunityOptions = function() {
+  const sel = document.getElementById("new-tourn-community");
+  const wrap = document.getElementById("new-tourn-members-only-wrap");
+  if (!wrap || !sel) return;
+  wrap.style.display = sel.value ? "flex" : "none";
+};
+
+window.toggleTournamentPaymentFields = function() {
+  const isPaid = document.getElementById("new-tourn-is-paid")?.checked === true;
+  const fields = document.getElementById("new-tourn-payment-fields");
+  if (fields) fields.style.display = isPaid ? "flex" : "none";
+};
+
+window.renderEditingTournamentPromoCodes = function() {
+  const container = document.getElementById("new-tourn-promo-list");
+  if (!container) return;
+  const list = window.editingTournamentPromoCodes || [];
+  if (list.length === 0) {
+    container.innerHTML = `<div style="font-size: 11px; color: var(--text-muted, #94a3b8);">No promo codes added yet.</div>`;
+    return;
+  }
+  container.innerHTML = list.map((p, idx) => {
+    const badge = p.discountType === "free" ? "100% OFF (Free)" : (p.discountType === "fixed" ? `$${p.discountValue} OFF` : `${p.discountValue}% OFF`);
+    const cap = p.maxUses ? ` (${p.usedCount || 0}/${p.maxUses} used)` : "";
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.06);">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 11px; font-weight: 800; color: #ea580c; background: rgba(234,88,12,0.16); padding: 2px 7px; border-radius: 6px;">${p.code}</span>
+          <span style="font-size: 11px;">${badge}${cap}</span>
+        </div>
+        <button type="button" onclick="window.removeEditingTournamentPromoCode(${idx})" style="background: none; border: none; color: #ef4444; cursor: pointer; font-size: 12px;">🗑️</button>
+      </div>
+    `;
+  }).join("");
+};
+
+window.addEditingTournamentPromoCode = function() {
+  const codeEl = document.getElementById("new-tourn-promo-code");
+  const typeEl = document.getElementById("new-tourn-promo-type");
+  const valEl = document.getElementById("new-tourn-promo-val");
+  const maxEl = document.getElementById("new-tourn-promo-max");
+  const code = (codeEl?.value || "").trim().toUpperCase();
+  if (!code) return showToast("Enter a promo code first.");
+  const discountType = typeEl?.value || "percent";
+  const discountValue = discountType === "free" ? 100 : (parseFloat(valEl?.value) || 0);
+  const maxUsesVal = parseInt(maxEl?.value);
+  const maxUses = (!isNaN(maxUsesVal) && maxUsesVal > 0) ? maxUsesVal : null;
+  window.editingTournamentPromoCodes = (window.editingTournamentPromoCodes || []).filter(p => p.code !== code);
+  window.editingTournamentPromoCodes.push({
+    id: "promo-" + Date.now(),
+    code,
+    discountType,
+    discountValue,
+    maxUses,
+    usedCount: 0,
+    isActive: true
+  });
+  if (codeEl) codeEl.value = "";
+  window.renderEditingTournamentPromoCodes();
+};
+
+window.removeEditingTournamentPromoCode = function(idx) {
+  window.editingTournamentPromoCodes = (window.editingTournamentPromoCodes || []).filter((_, i) => i !== idx);
+  window.renderEditingTournamentPromoCodes();
+};
+
+window.openCreateTournamentModal = function(defaultCommunityId = null) {
   if (!state.currentUser) {
     showToast("Please log in first to host a tournament!");
     window.showAuthModal();
@@ -14990,6 +15459,22 @@ window.openCreateTournamentModal = function() {
   if (advanceEl) advanceEl.value = "all_teams";
   document.getElementById("new-tourn-notes").value = "Double elimination beach doubles tournament. Rally score to 21, switch sides every 7 points.";
   document.querySelectorAll('input[name="tourn-div"]').forEach(cb => cb.checked = true);
+
+  window.populateTournamentCommunitySelect(defaultCommunityId || "");
+  const membersOnlyEl = document.getElementById("new-tourn-members-only");
+  if (membersOnlyEl) membersOnlyEl.checked = false;
+
+  const isPaidEl = document.getElementById("new-tourn-is-paid");
+  if (isPaidEl) isPaidEl.checked = false;
+  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = "60";
+  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = "30";
+  if (document.getElementById("new-tourn-venmo")) document.getElementById("new-tourn-venmo").value = "";
+  if (document.getElementById("new-tourn-zelle")) document.getElementById("new-tourn-zelle").value = "";
+  if (document.getElementById("new-tourn-card-url")) document.getElementById("new-tourn-card-url").value = "";
+  if (document.getElementById("new-tourn-pay-notes")) document.getElementById("new-tourn-pay-notes").value = "";
+  window.editingTournamentPromoCodes = [];
+  window.renderEditingTournamentPromoCodes();
+  window.toggleTournamentPaymentFields();
 
   const cohostSearch = document.getElementById("new-tourn-cohost-search");
   if (cohostSearch) cohostSearch.value = "";
@@ -15087,6 +15572,23 @@ window.openEditTournamentModal = function(tournamentId) {
     cb.checked = allowed.includes(cb.value);
   });
 
+  window.populateTournamentCommunitySelect(t.communityId || "");
+  const membersOnlyEl = document.getElementById("new-tourn-members-only");
+  if (membersOnlyEl) membersOnlyEl.checked = !!t.isMembersOnly;
+
+  const pcfg = t.paymentConfig || {};
+  const isPaidEl = document.getElementById("new-tourn-is-paid");
+  if (isPaidEl) isPaidEl.checked = !!pcfg.isPaid;
+  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = pcfg.teamFee ? String(pcfg.teamFee) : "60";
+  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = pcfg.freeAgentFee ? String(pcfg.freeAgentFee) : "30";
+  if (document.getElementById("new-tourn-venmo")) document.getElementById("new-tourn-venmo").value = pcfg.venmoHandle || "";
+  if (document.getElementById("new-tourn-zelle")) document.getElementById("new-tourn-zelle").value = pcfg.zelleContact || "";
+  if (document.getElementById("new-tourn-card-url")) document.getElementById("new-tourn-card-url").value = pcfg.cardPaymentUrl || "";
+  if (document.getElementById("new-tourn-pay-notes")) document.getElementById("new-tourn-pay-notes").value = pcfg.paymentInstructions || "";
+  window.editingTournamentPromoCodes = Array.isArray(t.promoCodes) ? t.promoCodes.map(p => ({ ...p })) : [];
+  window.renderEditingTournamentPromoCodes();
+  window.toggleTournamentPaymentFields();
+
   const coHostsSelect = document.getElementById("new-tourn-cohosts");
   if (coHostsSelect) {
     const hostId = t.hostPlayerId;
@@ -15139,6 +15641,21 @@ window.submitCreateTournament = function(e) {
     const coHostsSelect = document.getElementById("new-tourn-cohosts");
     const selectedCoHostIds = coHostsSelect ? Array.from(coHostsSelect.selectedOptions).map(opt => opt.value) : [];
 
+    const selectedCommId = (document.getElementById("new-tourn-community")?.value || "").trim() || null;
+    const selectedCommObj = selectedCommId ? (state.communities || []).find(c => isSamePlayer(c.id, selectedCommId)) : null;
+    const isMembersOnly = !!(selectedCommId && document.getElementById("new-tourn-members-only")?.checked === true);
+    const isPaid = document.getElementById("new-tourn-is-paid")?.checked === true;
+    const paymentConfig = {
+      isPaid,
+      teamFee: isPaid ? (parseFloat(document.getElementById("new-tourn-team-fee")?.value) || 0) : 0,
+      freeAgentFee: isPaid ? (parseFloat(document.getElementById("new-tourn-fa-fee")?.value) || 0) : 0,
+      venmoHandle: (document.getElementById("new-tourn-venmo")?.value || "").trim() || null,
+      zelleContact: (document.getElementById("new-tourn-zelle")?.value || "").trim() || null,
+      cardPaymentUrl: (document.getElementById("new-tourn-card-url")?.value || "").trim() || null,
+      paymentInstructions: (document.getElementById("new-tourn-pay-notes")?.value || "").trim() || null
+    };
+    const promoCodes = isPaid ? [...(window.editingTournamentPromoCodes || [])] : [];
+
     if (editId) {
       const t = (state.tournaments || []).find(item => 
         (item.id && String(item.id).trim().toLowerCase() === String(editId).trim().toLowerCase()) ||
@@ -15168,6 +15685,11 @@ window.submitCreateTournament = function(e) {
       t.teamFormat = teamFormat;
       t.playoffAdvanceMode = advanceMode;
       t.coHostPlayerIds = selectedCoHostIds;
+      t.communityId = selectedCommId;
+      t.communityName = selectedCommObj ? selectedCommObj.name : null;
+      t.isMembersOnly = isMembersOnly;
+      t.paymentConfig = paymentConfig;
+      t.promoCodes = promoCodes;
 
       state.saveLocal();
       saveTournamentToFirestore(t);
@@ -15208,7 +15730,12 @@ window.submitCreateTournament = function(e) {
       hostPlayerId: hostId,
       coHostPlayerIds: selectedCoHostIds,
       teamFormat,
-      playoffAdvanceMode: advanceMode
+      playoffAdvanceMode: advanceMode,
+      communityId: selectedCommId,
+      communityName: selectedCommObj ? selectedCommObj.name : null,
+      isMembersOnly,
+      paymentConfig,
+      promoCodes
     };
 
     state.tournaments = state.tournaments || [];
@@ -15733,6 +16260,20 @@ function initApp() {
   // Prune deleted Winter Wonderland from Firestore
   deleteTournamentFromFirestore("26B299D3-A7EA-4BF9-B415-14F9E80EE967").catch(() => {});
 
+  subscribeToCommunities((remoteCommunities) => {
+    if (Array.isArray(remoteCommunities)) {
+      state.communities = remoteCommunities;
+      state.ensureDefaultCommunitiesExist(false);
+      state.saveLocal();
+      if (document.getElementById("communities-modal")?.classList.contains("active")) {
+        window.renderCommunitiesList();
+      }
+      if (document.getElementById("community-detail-modal")?.classList.contains("active") && window.activeCommunityId) {
+        window.renderCommunityDetail();
+      }
+    }
+  });
+
   pushTournamentsToDevice().catch(() => {});
   pushGamesToDevice().catch(() => {});
 
@@ -15753,3 +16294,262 @@ if (document.readyState === "loading") {
 } else {
   initApp();
 }
+
+// MARK: - Communities Hub & Host Payment Status Management
+window.isPlayerCommunityMember = function(communityId, playerId) {
+  const pid = playerId || state.currentUser?.id;
+  if (!communityId || !pid) return false;
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm) return false;
+  if (isSamePlayer(comm.founderPlayerId, pid)) return true;
+  if ((comm.adminPlayerIds || []).some(id => isSamePlayer(id, pid))) return true;
+  return (comm.memberPlayerIds || []).some(id => isSamePlayer(id, pid));
+};
+
+window.joinCommunityWeb = function(communityId) {
+  if (!state.currentUser) {
+    showToast("Please log in first to join a community!");
+    window.showAuthModal();
+    return;
+  }
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm) return;
+  comm.memberPlayerIds = Array.isArray(comm.memberPlayerIds) ? comm.memberPlayerIds : [];
+  if (!comm.memberPlayerIds.some(id => isSamePlayer(id, state.currentUser.id))) {
+    comm.memberPlayerIds.push(state.currentUser.id);
+    state.saveLocal();
+    saveCommunityToFirestore(comm);
+    showToast(`${comm.icon || '🌴'} Joined ${comm.name}!`);
+  }
+  window.renderCommunitiesList();
+  if (window.activeCommunityId && isSamePlayer(window.activeCommunityId, communityId)) {
+    window.renderCommunityDetail();
+  }
+};
+
+window.leaveCommunityWeb = function(communityId) {
+  if (!state.currentUser) return;
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm) return;
+  comm.memberPlayerIds = (comm.memberPlayerIds || []).filter(id => !isSamePlayer(id, state.currentUser.id));
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  showToast(`Left ${comm.name}`);
+  window.renderCommunitiesList();
+  if (window.activeCommunityId && isSamePlayer(window.activeCommunityId, communityId)) {
+    window.renderCommunityDetail();
+  }
+};
+
+window.openCommunitiesModal = function() {
+  state.ensureDefaultCommunitiesExist(true);
+  window.renderCommunitiesList();
+  document.getElementById("communities-modal")?.classList.add("active");
+};
+
+window.closeCommunitiesModal = function() {
+  document.getElementById("communities-modal")?.classList.remove("active");
+};
+
+window.renderCommunitiesList = function() {
+  const container = document.getElementById("communities-list-body");
+  if (!container) return;
+  const list = [...(state.communities || [])].sort((a, b) => {
+    if (String(a.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID) return -1;
+    if (String(b.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID) return 1;
+    return (b.memberPlayerIds?.length || 0) - (a.memberPlayerIds?.length || 0);
+  });
+
+  if (list.length === 0) {
+    container.innerHTML = `<div style="text-align: center; padding: 28px; color: var(--text-muted, #94a3b8);">No communities yet.</div>`;
+    return;
+  }
+
+  container.innerHTML = list.map(comm => {
+    const isMember = window.isPlayerCommunityMember(comm.id);
+    const tourneyCount = (state.tournaments || []).filter(t => t.communityId && isSamePlayer(t.communityId, comm.id)).length;
+    const isFeatured = String(comm.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID;
+    return `
+      <div onclick="window.openCommunityDetailModal('${comm.id}')" style="cursor: pointer; background: var(--surface, #1e293b); border: 1px solid ${isMember ? 'rgba(13,148,136,0.45)' : 'rgba(148,163,184,0.2)'}; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+        <div style="display: flex; gap: 12px; align-items: flex-start;">
+          <div style="font-size: 28px; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: rgba(13,148,136,0.16); flex-shrink: 0;">${comm.icon || '🌴'}</div>
+          <div style="flex: 1;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span style="font-size: 15px; font-weight: 800;">${comm.name}</span>
+              ${isFeatured ? `<span style="font-size: 9px; font-weight: 900; color: #ea580c; background: rgba(234,88,12,0.16); padding: 2px 6px; border-radius: 999px;">FEATURED</span>` : ''}
+            </div>
+            ${comm.tagline ? `<div style="font-size: 12px; color: var(--text-muted, #94a3b8); margin-top: 2px;">${comm.tagline}</div>` : ''}
+            <div style="font-size: 11px; color: var(--text-muted, #94a3b8); margin-top: 5px; display: flex; gap: 10px; flex-wrap: wrap;">
+              <span>📍 ${comm.homeBeach || 'Harbor Beach'}</span>
+              <span>👥 ${(comm.memberPlayerIds || []).length} members</span>
+              ${tourneyCount > 0 ? `<span style="color: #ea580c; font-weight: 700;">🏆 ${tourneyCount} tourneys</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="font-size: 11px; font-weight: 700; color: ${isMember ? '#16a34a' : 'var(--text-muted, #94a3b8)'};">
+            ${isMember ? '✅ Verified Member' : 'Open Community'}
+          </span>
+          <button type="button" onclick="event.stopPropagation(); ${isMember ? `window.leaveCommunityWeb('${comm.id}')` : `window.joinCommunityWeb('${comm.id}')`}" style="padding: 6px 12px; border-radius: 999px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: ${isMember ? 'rgba(148,163,184,0.2)' : '#0d9488'}; color: ${isMember ? 'inherit' : '#fff'};">
+            ${isMember ? 'Joined ✓' : 'Join Community'}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+};
+
+window.openCommunityDetailModal = function(communityId) {
+  window.activeCommunityId = communityId;
+  window.renderCommunityDetail();
+  document.getElementById("community-detail-modal")?.classList.add("active");
+};
+
+window.closeCommunityDetailModal = function() {
+  document.getElementById("community-detail-modal")?.classList.remove("active");
+  window.activeCommunityId = null;
+};
+
+window.renderCommunityDetail = function() {
+  const titleEl = document.getElementById("community-detail-title");
+  const bodyEl = document.getElementById("community-detail-body");
+  if (!bodyEl || !window.activeCommunityId) return;
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, window.activeCommunityId));
+  if (!comm) return;
+
+  if (titleEl) titleEl.innerText = `${comm.icon || '🌴'} ${comm.name}`;
+  const isMember = window.isPlayerCommunityMember(comm.id);
+  const commTourneys = (state.tournaments || []).filter(t => t.communityId && isSamePlayer(t.communityId, comm.id));
+  const members = (comm.memberPlayerIds || [])
+    .map(pid => state.players.find(p => isSamePlayer(p.id, pid)))
+    .filter(Boolean);
+
+  bodyEl.innerHTML = `
+    <div style="background: rgba(13,148,136,0.08); border: 1px solid rgba(13,148,136,0.25); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">
+      <div style="font-size: 12px; color: #0d9488; font-weight: 800;">📍 ${comm.homeBeach || 'Harbor Beach'} • ${(comm.memberPlayerIds || []).length} Members</div>
+      ${comm.tagline ? `<div style="font-size: 13px; font-weight: 700;">${comm.tagline}</div>` : ''}
+      ${comm.description ? `<div style="font-size: 12px; color: var(--text-muted, #94a3b8); line-height: 1.45;">${comm.description}</div>` : ''}
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" onclick="${isMember ? `window.leaveCommunityWeb('${comm.id}')` : `window.joinCommunityWeb('${comm.id}')`}" style="flex: 1; padding: 10px; border-radius: 10px; border: none; font-size: 12px; font-weight: 800; cursor: pointer; background: ${isMember ? 'rgba(148,163,184,0.22)' : '#0d9488'}; color: ${isMember ? 'inherit' : '#fff'};">
+          ${isMember ? 'Joined ✓ (Leave)' : `Join ${comm.name}`}
+        </button>
+        <button type="button" onclick="window.closeCommunityDetailModal(); window.openCreateTournamentModal('${comm.id}');" style="padding: 10px 14px; border-radius: 10px; border: none; font-size: 12px; font-weight: 800; cursor: pointer; background: #ea580c; color: #fff;">
+          🏆 Host Tourney
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <div style="font-size: 11px; font-weight: 800; color: #ea580c; text-transform: uppercase; margin-bottom: 6px;">🏆 Community Tournaments (${commTourneys.length})</div>
+      ${commTourneys.length === 0 ? `
+        <div style="font-size: 12px; color: var(--text-muted, #94a3b8); padding: 10px; background: rgba(148,163,184,0.08); border-radius: 10px;">No tournaments linked yet. Tap Host Tourney above to create one!</div>
+      ` : commTourneys.map(t => `
+        <div onclick="window.closeCommunityDetailModal(); window.openTournamentDetail('${t.id}');" style="cursor: pointer; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.2); margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <div style="font-size: 13px; font-weight: 800;">${t.title}</div>
+            <div style="font-size: 11px; color: var(--text-muted, #94a3b8);">${new Date(t.date).toLocaleDateString()} • ${t.location}</div>
+          </div>
+          <span style="font-size: 11px; font-weight: 800; color: #ea580c;">Open →</span>
+        </div>
+      `).join("")}
+    </div>
+
+    <div>
+      <div style="font-size: 11px; font-weight: 800; color: #0d9488; text-transform: uppercase; margin-bottom: 6px;">👥 Members (${members.length})</div>
+      ${members.length === 0 ? `
+        <div style="font-size: 12px; color: var(--text-muted, #94a3b8); padding: 10px; background: rgba(148,163,184,0.08); border-radius: 10px;">No members yet — be the first to join!</div>
+      ` : `
+        <div style="display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;">
+          ${members.map(p => `
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 10px; background: rgba(148,163,184,0.08);">
+              <div>
+                <div style="font-size: 13px; font-weight: 700;">${getPlayerDisplayName(p)}</div>
+                <div style="font-size: 11px; color: var(--text-muted, #94a3b8);">${p.homeBeach || 'Harbor Beach'} • ${p.rating || 'Player'}</div>
+              </div>
+              <span style="font-size: 11px; font-weight: 800; color: #0284c7;">${p.rating || 'Player'}</span>
+            </div>
+          `).join("")}
+        </div>
+      `}
+    </div>
+  `;
+};
+
+window.openCreateCommunityModal = function() {
+  if (!state.currentUser) {
+    showToast("Please log in first to create a community!");
+    window.showAuthModal();
+    return;
+  }
+  document.getElementById("new-comm-name").value = "";
+  document.getElementById("new-comm-tagline").value = "";
+  document.getElementById("new-comm-beach").value = "Harbor Beach";
+  document.getElementById("new-comm-desc").value = "";
+  document.getElementById("create-community-modal")?.classList.add("active");
+};
+
+window.closeCreateCommunityModal = function() {
+  document.getElementById("create-community-modal")?.classList.remove("active");
+};
+
+window.submitCreateCommunity = function(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!state.currentUser) return;
+  const name = (document.getElementById("new-comm-name")?.value || "").trim();
+  if (!name) return;
+  const icon = document.getElementById("new-comm-icon")?.value || "🌴";
+  const tagline = (document.getElementById("new-comm-tagline")?.value || "").trim();
+  const homeBeach = (document.getElementById("new-comm-beach")?.value || "Harbor Beach").trim() || "Harbor Beach";
+  const description = (document.getElementById("new-comm-desc")?.value || "").trim();
+
+  const newId = (typeof crypto !== "undefined" && crypto.randomUUID) ? crypto.randomUUID().toUpperCase() : ("comm-" + Date.now());
+  const newComm = {
+    id: newId,
+    rawId: newId,
+    name,
+    tagline,
+    description,
+    homeBeach,
+    icon,
+    founderPlayerId: state.currentUser.id,
+    adminPlayerIds: [state.currentUser.id],
+    memberPlayerIds: [state.currentUser.id],
+    createdAt: new Date().toISOString()
+  };
+
+  state.communities = state.communities || [];
+  state.communities.push(newComm);
+  state.saveLocal();
+  saveCommunityToFirestore(newComm);
+  window.closeCreateCommunityModal();
+  window.renderCommunitiesList();
+  showToast(`${icon} Created ${name}!`);
+};
+
+window.updateTournamentEntryPaymentStatus = function(tournamentId, kind, entryId, newStatus) {
+  const t = (state.tournaments || []).find(item =>
+    isSamePlayer(item.id, tournamentId) || isSamePlayer(item.rawId, tournamentId)
+  );
+  if (!t) return;
+  const list = kind === "freeAgent" ? (t.freeAgents || []) : (t.teams || []);
+  const entry = list.find(item => isSamePlayer(item.id, entryId));
+  if (!entry) return;
+  entry.paymentStatus = newStatus;
+  if (newStatus === "paid") {
+    const fallbackFee = kind === "freeAgent" ? (Number(t.paymentConfig?.freeAgentFee) || 0) : (Number(t.paymentConfig?.teamFee) || 0);
+    entry.amountPaid = Math.max(Number(entry.amountDue) || 0, fallbackFee);
+    entry.paidAt = new Date().toISOString();
+  } else if (newStatus === "waived") {
+    entry.amountDue = 0;
+    entry.amountPaid = 0;
+    entry.paidAt = new Date().toISOString();
+  } else {
+    entry.amountPaid = 0;
+    entry.paidAt = null;
+  }
+  state.saveLocal();
+  saveTournamentToFirestore(t);
+  pushTournamentsToDevice();
+  window.renderTournamentDetail();
+  showToast(`Payment status updated to ${newStatus}`);
+};

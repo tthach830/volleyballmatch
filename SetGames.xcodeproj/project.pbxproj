@@ -61,6 +61,8 @@
 		A001000528B47E2001AB0005 /* TournamentHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000528B47E2001AB0005 /* TournamentHubView.swift */; };
 		A001000628B47E2001AB0006 /* VolleyballWeatherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000628B47E2001AB0006 /* VolleyballWeatherView.swift */; };
 		A001000728B47E2001AB0007 /* SmartForecastsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000728B47E2001AB0007 /* SmartForecastsSheet.swift */; };
+		A001000828B47E2001AB0008 /* Community.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000828B47E2001AB0008 /* Community.swift */; };
+		A001000928B47E2001AB0009 /* CommunityHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B001000928B47E2001AB0009 /* CommunityHubView.swift */; };
 		W001000128B47E2001AB0001 /* VolleyballWeatherWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = W001000228B47E2001AB0002 /* VolleyballWeatherWidget.swift */; };
 		W001000328B47E2001AB0003 /* SetGamesWeatherWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = W001000428B47E2001AB0004 /* SetGamesWeatherWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		W001000528B47E2001AB0005 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = W001000628B47E2001AB0006 /* WidgetKit.framework */; };
@@ -145,6 +147,8 @@
 		B001000528B47E2001AB0005 /* TournamentHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TournamentHubView.swift; sourceTree = "<group>"; };
 		B001000628B47E2001AB0006 /* VolleyballWeatherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolleyballWeatherView.swift; sourceTree = "<group>"; };
 		B001000728B47E2001AB0007 /* SmartForecastsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartForecastsSheet.swift; sourceTree = "<group>"; };
+		B001000828B47E2001AB0008 /* Community.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Community.swift; sourceTree = "<group>"; };
+		B001000928B47E2001AB0009 /* CommunityHubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityHubView.swift; sourceTree = "<group>"; };
 		W001000228B47E2001AB0002 /* VolleyballWeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolleyballWeatherWidget.swift; sourceTree = "<group>"; };
 		W001001228B47E2001AB0012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		W001000428B47E2001AB0004 /* SetGamesWeatherWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SetGamesWeatherWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -179,6 +183,7 @@
 			isa = PBXGroup;
 			children = (
 				31BF51F12D5C8C6D29121EBD /* Components */,
+				B001000A28B47E2001AB000A /* Community */,
 				6E4D58EA1D880BE37557D276 /* Ladders */,
 				F6854720F89A0CB543CA4637 /* Matchmaking */,
 				3D3FCCFE07AFB8DE1476B125 /* Notifications */,
@@ -324,6 +329,14 @@
 			path = Weather;
 			sourceTree = "<group>";
 		};
+		B001000A28B47E2001AB000A /* Community */ = {
+			isa = PBXGroup;
+			children = (
+				B001000928B47E2001AB0009 /* CommunityHubView.swift */,
+			);
+			path = Community;
+			sourceTree = "<group>";
+		};
 		93D18A9C6754E8C8443BCB81 /* Models */ = {
 			isa = PBXGroup;
 			children = (
@@ -336,6 +349,7 @@
 				B5878100F124CFB44EA3427E /* RatingTier.swift */,
 				76AE8C82861D215C73ED20BD /* SetGame.swift */,
 				B001000128B47E2001AB0001 /* Tournament.swift */,
+				B001000828B47E2001AB0008 /* Community.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -511,6 +525,8 @@
 				A001000528B47E2001AB0005 /* TournamentHubView.swift in Sources */,
 				A001000628B47E2001AB0006 /* VolleyballWeatherView.swift in Sources */,
 				A001000728B47E2001AB0007 /* SmartForecastsSheet.swift in Sources */,
+				A001000828B47E2001AB0008 /* Community.swift in Sources */,
+				A001000928B47E2001AB0009 /* CommunityHubView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

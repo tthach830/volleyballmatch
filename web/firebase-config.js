@@ -257,3 +257,45 @@ export function subscribeToTournaments(onUpdate) {
   });
 }
 
+// Save or update community in Firestore
+export async function saveCommunityToFirestore(community) {
+  try {
+    const docId = community.id || community.rawId;
+    if (!docId) return;
+    const commRef = doc(db, "communities", docId);
+    await setDoc(commRef, community, { merge: true });
+    if (community.rawId && community.rawId !== docId) {
+      const altRef = doc(db, "communities", community.rawId);
+      await deleteDoc(altRef).catch(() => {});
+    }
+  } catch (error) {
+    console.error("Error saving community to Firestore:", error);
+  }
+}
+
+// Delete community from Firestore
+export async function deleteCommunityFromFirestore(communityId) {
+  try {
+    if (!communityId) return;
+    const commRef = doc(db, "communities", communityId);
+    await deleteDoc(commRef);
+  } catch (error) {
+    console.error("Error deleting community from Firestore:", error);
+  }
+}
+
+// Real-time listener for communities collection
+export function subscribeToCommunities(onUpdate) {
+  return onSnapshot(collection(db, "communities"), (snapshot) => {
+    const communities = [];
+    snapshot.forEach((doc) => {
+      const data = doc.data();
+      const id = (data.id != null && String(data.id).trim() !== "") ? data.id : doc.id;
+      communities.push({ ...data, id, _docId: doc.id });
+    });
+    onUpdate(communities);
+  }, (error) => {
+    console.warn("Firestore communities listener warning:", error);
+  });
+}
+

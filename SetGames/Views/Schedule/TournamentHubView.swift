@@ -295,6 +295,34 @@ public struct TournamentCardView: View {
                             .background(Capsule().fill(Color.green.opacity(0.2)))
                             .foregroundColor(.green)
                     }
+
+                    if let commName = tournament.communityName, !commName.isEmpty {
+                        Text("🌴 \(commName)")
+                            .font(.system(size: 10, weight: .black))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.teal.opacity(0.2)))
+                            .foregroundColor(.teal)
+                            .lineLimit(1)
+                    }
+
+                    if tournament.isMembersOnly {
+                        Text("🔒 Members")
+                            .font(.system(size: 10, weight: .black))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.purple.opacity(0.2)))
+                            .foregroundColor(.purple)
+                    }
+
+                    if let cfg = tournament.paymentConfig, cfg.isPaid, cfg.teamFee > 0 {
+                        Text("💵 $\(Int(cfg.teamFee))/team")
+                            .font(.system(size: 10, weight: .black))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.yellow.opacity(0.2)))
+                            .foregroundColor(.orange)
+                    }
                     
                     Text("\(tournament.effectiveTeamFormat.icon) \(tournament.effectiveTeamFormat.displayName)")
                         .font(.system(size: 10, weight: .black))

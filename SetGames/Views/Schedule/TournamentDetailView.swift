@@ -384,12 +384,42 @@ public struct TournamentDetailView: View {
                     .foregroundColor(badgeColor)
             }
             
-            Text("\(t.effectiveTeamFormat.icon) \(t.effectiveTeamFormat.displayName)")
-                .font(.system(size: 10, weight: .black))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.cyan.opacity(0.2)))
-                .foregroundColor(.cyan)
+            HStack(spacing: 6) {
+                Text("\(t.effectiveTeamFormat.icon) \(t.effectiveTeamFormat.displayName)")
+                    .font(.system(size: 10, weight: .black))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.cyan.opacity(0.2)))
+                    .foregroundColor(.cyan)
+
+                if let commName = t.communityName, !commName.isEmpty {
+                    Text("🌴 \(commName)")
+                        .font(.system(size: 10, weight: .black))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.teal.opacity(0.2)))
+                        .foregroundColor(.teal)
+                        .lineLimit(1)
+                }
+
+                if t.isMembersOnly {
+                    Text("🔒 Members")
+                        .font(.system(size: 10, weight: .black))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.purple.opacity(0.2)))
+                        .foregroundColor(.purple)
+                }
+
+                if let cfg = t.paymentConfig, cfg.isPaid, cfg.teamFee > 0 {
+                    Text("💵 $\(Int(cfg.teamFee))")
+                        .font(.system(size: 10, weight: .black))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.yellow.opacity(0.2)))
+                        .foregroundColor(.orange)
+                }
+            }
             
             Text(t.title)
                 .font(.system(size: 24, weight: .black, design: .rounded))
@@ -1564,6 +1594,37 @@ public struct TournamentDetailView: View {
         let isHostOrAdmin = (dataManager.currentUser?.isRoot == true) || t.isHostOrCoHost(dataManager.currentUser?.id)
         
         VStack(spacing: 16) {
+            // Payments Summary Bar (if paid tournament)
+            if t.isPaidTournament {
+                let paidTeamsCount = divisionTeams.filter { $0.paymentStatus == "paid" || $0.paymentStatus == "waived" }.count
+                let totalCollected = divisionTeams.reduce(0.0) { $0 + ($1.paymentStatus == "paid" ? max($1.amountPaid, $1.amountDue) : 0) }
+                    + divisionFreeAgents.reduce(0.0) { $0 + ($1.paymentStatus == "paid" ? max($1.amountPaid, $1.amountDue) : 0) }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("💵 ENTRY PAYMENTS")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.orange)
+                        Text("\(paidTeamsCount)/\(divisionTeams.count) teams settled • $\(Int(totalCollected)) collected")
+                            .font(.caption.bold())
+                            .foregroundColor(.white)
+                    }
+                    Spacer()
+                    if let cfg = t.paymentConfig {
+                        Text("$\(Int(cfg.teamFee))/team")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.green.opacity(0.18))
+                            .foregroundColor(.green)
+                            .cornerRadius(8)
+                    }
+                }
+                .padding(12)
+                .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+                .cornerRadius(14)
+                .padding(.horizontal)
+            }
+
             // Confirmed Teams Section
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -1632,6 +1693,8 @@ public struct TournamentDetailView: View {
                                 team: team,
                                 seedNumber: rowSeed,
                                 players: dataManager.players,
+                                isPaidTournament: t.isPaidTournament,
+                                isHostOrAdmin: isHostOrAdmin,
                                 onSelect: {
                                     selectedTeamForRoster = team
                                 },
@@ -1650,6 +1713,13 @@ public struct TournamentDetailView: View {
                                 onRemove: isHostOrAdmin ? {
                                     teamToRemove = team
                                     showRemoveTeamAlert = true
+                                } : nil,
+                                onSetPaymentStatus: isHostOrAdmin ? { newStatus in
+                                    dataManager.updateTournamentTeamPaymentStatus(
+                                        tournamentId: t.id,
+                                        teamId: team.id,
+                                        status: newStatus
+                                    )
                                 } : nil
                             )
                         }
@@ -1679,9 +1749,18 @@ public struct TournamentDetailView: View {
                             TournamentFreeAgentRowView(
                                 freeAgent: fa,
                                 players: dataManager.players,
+                                isPaidTournament: t.isPaidTournament,
+                                isHostOrAdmin: isHostOrAdmin,
                                 onRemove: isHostOrAdmin ? {
                                     freeAgentToRemove = fa
                                     showRemoveFreeAgentAlert = true
+                                } : nil,
+                                onSetPaymentStatus: isHostOrAdmin ? { newStatus in
+                                    dataManager.updateTournamentFreeAgentPaymentStatus(
+                                        tournamentId: t.id,
+                                        freeAgentId: fa.id,
+                                        status: newStatus
+                                    )
                                 } : nil
                             )
                         }
@@ -1921,12 +2000,15 @@ struct TournamentTeamRowView: View {
     let team: TournamentTeam
     let seedNumber: Int
     let players: [Player]
+    var isPaidTournament: Bool = false
+    var isHostOrAdmin: Bool = false
     var onSelect: (() -> Void)? = nil
     var onAddPlayer: (() -> Void)? = nil
     var onInvite: (() -> Void)? = nil
     var onChat: (() -> Void)? = nil
     var onEdit: (() -> Void)? = nil
     var onRemove: (() -> Void)? = nil
+    var onSetPaymentStatus: ((String) -> Void)? = nil
     
     var body: some View {
         let p1 = players.first(where: { $0.id == team.player1Id })
@@ -1959,6 +2041,9 @@ struct TournamentTeamRowView: View {
                                     .padding(.vertical, 2)
                                     .background(Capsule().fill(Color.cyan.opacity(0.2)))
                                     .foregroundColor(.cyan)
+                            }
+                            if isPaidTournament {
+                                paymentBadgeView(status: team.paymentStatus, promo: team.promoCodeUsed)
                             }
                         }
                         
@@ -2104,6 +2189,22 @@ struct TournamentTeamRowView: View {
                     .buttonStyle(.plain)
                 }
                 
+                if isPaidTournament, isHostOrAdmin, let onSetPaymentStatus = onSetPaymentStatus {
+                    Menu {
+                        Button("Mark Paid ✅") { onSetPaymentStatus("paid") }
+                        Button("Mark Pending ⏳") { onSetPaymentStatus("pending") }
+                        Button("Waive Fee 🎟️") { onSetPaymentStatus("waived") }
+                        Button("Mark Unpaid") { onSetPaymentStatus("unpaid") }
+                    } label: {
+                        Image(systemName: "dollarsign.circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.green)
+                            .padding(8)
+                            .background(Color.green.opacity(0.12))
+                            .clipShape(Circle())
+                    }
+                }
+
                 if let onEdit = onEdit {
                     Button(action: onEdit) {
                         Image(systemName: "pencil")
@@ -2135,6 +2236,31 @@ struct TournamentTeamRowView: View {
     }
     
     @ViewBuilder
+    private func paymentBadgeView(status: String, promo: String?) -> some View {
+        let config: (label: String, color: Color) = {
+            switch status {
+            case "paid": return ("✅ Paid", .green)
+            case "waived": return ("🎟️ Waived", .teal)
+            case "pending": return ("⏳ Pending", .orange)
+            default: return ("💳 Unpaid", .red)
+            }
+        }()
+        HStack(spacing: 4) {
+            Text(config.label)
+                .font(.system(size: 9, weight: .black))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(config.color.opacity(0.2)))
+                .foregroundColor(config.color)
+            if let promo = promo, !promo.isEmpty {
+                Text(promo)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.orange)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func playerLabel(player: Player?, fallback: String) -> some View {
         if let p = player {
             Text(p.displayName)
@@ -2151,16 +2277,31 @@ struct TournamentTeamRowView: View {
 struct TournamentFreeAgentRowView: View {
     let freeAgent: TournamentFreeAgent
     let players: [Player]
+    var isPaidTournament: Bool = false
+    var isHostOrAdmin: Bool = false
     var onRemove: (() -> Void)? = nil
+    var onSetPaymentStatus: ((String) -> Void)? = nil
     
     var body: some View {
         if let p = players.first(where: { $0.id == freeAgent.playerId }) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(p.displayName)
-                        .font(.subheadline)
-                        .fontWeight(.bold)
-                        .foregroundColor(.white)
+                    HStack(spacing: 6) {
+                        Text(p.displayName)
+                            .font(.subheadline)
+                            .fontWeight(.bold)
+                            .foregroundColor(.white)
+                        if isPaidTournament {
+                            let badgeColor: Color = freeAgent.paymentStatus == "paid" ? .green : (freeAgent.paymentStatus == "waived" ? .teal : (freeAgent.paymentStatus == "pending" ? .orange : .red))
+                            let badgeText = freeAgent.paymentStatus == "paid" ? "✅ Paid" : (freeAgent.paymentStatus == "waived" ? "🎟️ Waived" : (freeAgent.paymentStatus == "pending" ? "⏳ Pending" : "💳 Unpaid"))
+                            Text(badgeText)
+                                .font(.system(size: 9, weight: .black))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(badgeColor.opacity(0.2)))
+                                .foregroundColor(badgeColor)
+                        }
+                    }
                     if !freeAgent.notes.isEmpty {
                         Text("\"\(freeAgent.notes)\"")
                             .font(.caption2)
@@ -2170,6 +2311,22 @@ struct TournamentFreeAgentRowView: View {
                 }
                 Spacer()
                 RatingBadge(rating: p.rating)
+
+                if isPaidTournament, isHostOrAdmin, let onSetPaymentStatus = onSetPaymentStatus {
+                    Menu {
+                        Button("Mark Paid ✅") { onSetPaymentStatus("paid") }
+                        Button("Mark Pending ⏳") { onSetPaymentStatus("pending") }
+                        Button("Waive Fee 🎟️") { onSetPaymentStatus("waived") }
+                        Button("Mark Unpaid") { onSetPaymentStatus("unpaid") }
+                    } label: {
+                        Image(systemName: "dollarsign.circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.green)
+                            .padding(8)
+                            .background(Color.green.opacity(0.12))
+                            .clipShape(Circle())
+                    }
+                }
                 
                 if let onRemove = onRemove {
                     Button(action: onRemove) {

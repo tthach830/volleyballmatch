@@ -82,6 +82,7 @@
       <div style="display: flex; gap: 8px; margin: 8px 16px 12px; flex-wrap: wrap;">
         <button type="button" class="btn-ios-teal" onclick="window.openCreateMatchModal()" title="Host a new game"><span style="font-size:16px; font-weight:900; line-height:1;">+</span> New Game</button>
         <button type="button" class="btn-ios-teal" id="btn-tournaments" onclick="window.openTournamentsModal()" title="Beach Tournaments" style="background: #ea580c;"><span style="font-size:14px;">🏆</span> Tournaments</button>
+        <button type="button" class="btn-ios-teal" id="btn-communities" onclick="window.openCommunitiesModal()" title="Beach Volleyball Communities" style="background: #0d9488;"><span style="font-size:14px;">🌴</span> Communities</button>
       </div>
 
       <!-- Dark Segmented Capsule: 🗺️ All Upcoming | 🤝 My Games | 📜 Past Games -->
@@ -1481,6 +1482,72 @@
             </select>
           </div>
 
+          <!-- Community & Membership Access -->
+          <div style="background: rgba(13, 148, 136, 0.08); border: 1px solid rgba(13, 148, 136, 0.25); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+            <div style="font-size: 11px; font-weight: 800; color: #0d9488; text-transform: uppercase;">🌴 Community & Access</div>
+            <div>
+              <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Host Community</label>
+              <select id="new-tourn-community" onchange="window.toggleTournamentCommunityOptions()" class="form-input" style="width: 100%; padding: 9px 10px; border-radius: 8px; margin-top: 4px;">
+                <option value="">Open / No Community</option>
+              </select>
+            </div>
+            <label id="new-tourn-members-only-wrap" style="display: none; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text-main, #f1f5f9);">
+              <input type="checkbox" id="new-tourn-members-only" style="accent-color: #0d9488;">
+              Require Community Membership to register
+            </label>
+          </div>
+
+          <!-- Entry Fee, Payment Methods & Promo Codes -->
+          <div style="background: rgba(234, 88, 12, 0.08); border: 1px solid rgba(234, 88, 12, 0.25); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; cursor: pointer; color: #ea580c;">
+              <input type="checkbox" id="new-tourn-is-paid" onchange="window.toggleTournamentPaymentFields()" style="accent-color: #ea580c;">
+              💵 Charge Entry Fee (Venmo / Card / Zelle / Promo Codes)
+            </label>
+            <div id="new-tourn-payment-fields" style="display: none; flex-direction: column; gap: 10px;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div>
+                  <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Team Fee ($)</label>
+                  <input type="number" id="new-tourn-team-fee" value="60" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+                </div>
+                <div>
+                  <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Free Agent Fee ($)</label>
+                  <input type="number" id="new-tourn-fa-fee" value="30" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+                </div>
+              </div>
+              <div>
+                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Venmo @Handle (optional)</label>
+                <input type="text" id="new-tourn-venmo" placeholder="@NoAttitudeVB" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+              </div>
+              <div>
+                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Zelle Phone or Email (optional)</label>
+                <input type="text" id="new-tourn-zelle" placeholder="408-555-1234 or pay@noattitude.com" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+              </div>
+              <div>
+                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Credit Card Payment Link (Stripe URL, optional)</label>
+                <input type="url" id="new-tourn-card-url" placeholder="https://buy.stripe.com/..." class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+              </div>
+              <div>
+                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Payment Instructions (optional)</label>
+                <input type="text" id="new-tourn-pay-notes" placeholder="Include team name in Venmo memo" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+              </div>
+              <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 8px;">
+                <div style="font-size: 11px; font-weight: 800; color: #ea580c; margin-bottom: 6px;">🎟️ PROMO CODES</div>
+                <div id="new-tourn-promo-list" style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px;"></div>
+                <div style="display: grid; grid-template-columns: 1.5fr 1fr 0.8fr 0.8fr auto; gap: 6px; align-items: center;">
+                  <input type="text" id="new-tourn-promo-code" placeholder="CODE" class="form-input" style="padding: 7px 8px; border-radius: 6px; text-transform: uppercase; font-size: 12px;">
+                  <select id="new-tourn-promo-type" class="form-input" style="padding: 7px 6px; border-radius: 6px; font-size: 12px;">
+                    <option value="percent">% Off</option>
+                    <option value="fixed">$ Off</option>
+                    <option value="free">Free</option>
+                  </select>
+                  <input type="number" id="new-tourn-promo-val" value="20" min="0" placeholder="Val" class="form-input" style="padding: 7px 6px; border-radius: 6px; font-size: 12px;">
+                  <input type="number" id="new-tourn-promo-max" placeholder="Max" class="form-input" style="padding: 7px 6px; border-radius: 6px; font-size: 12px;">
+                  <button type="button" class="btn btn-primary" onclick="window.addEditingTournamentPromoCode()" style="padding: 7px 10px; font-size: 12px; font-weight: 800; border-radius: 6px; background: #ea580c; border: none; cursor: pointer;">+ Add</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div>
             <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Tournament Notes & Rules</label>
             <textarea id="new-tourn-notes" rows="2" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">Double elimination beach doubles tournament. Rally score to 21, switch sides every 7 points.</textarea>
@@ -1868,6 +1935,75 @@
       </div>
     </div>
 
+    <!-- Communities Hub Modal -->
+    <div id="communities-modal" class="modal-backdrop" onclick="if(event.target === this) window.closeCommunitiesModal()">
+      <div class="modal-card tournament-modal-card" style="max-width: 560px; padding: 20px; max-height: 90vh; overflow-y: auto;">
+        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <div>
+            <div style="font-size: 11px; font-weight: 800; color: #0d9488; text-transform: uppercase;">BEACH VOLLEYBALL</div>
+            <h2 style="font-size: 20px; font-weight: 900; margin: 2px 0 0;">🌴 Communities</h2>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" class="btn btn-primary" onclick="window.openCreateCommunityModal()" style="padding: 6px 12px; font-size: 12px; font-weight: 800; border-radius: 8px; background: #0d9488; border: none; cursor: pointer;">+ New</button>
+            <button type="button" class="modal-close" onclick="window.closeCommunitiesModal()">&times;</button>
+          </div>
+        </div>
+        <div id="communities-list-body" style="display: flex; flex-direction: column; gap: 12px;"></div>
+      </div>
+    </div>
+
+    <!-- Community Detail Modal -->
+    <div id="community-detail-modal" class="modal-backdrop" onclick="if(event.target === this) window.closeCommunityDetailModal()">
+      <div class="modal-card tournament-modal-card" style="max-width: 580px; padding: 20px; max-height: 90vh; overflow-y: auto;">
+        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <h2 id="community-detail-title" style="font-size: 19px; font-weight: 900; margin: 0;">Community</h2>
+          <button type="button" class="modal-close" onclick="window.closeCommunityDetailModal()">&times;</button>
+        </div>
+        <div id="community-detail-body" style="display: flex; flex-direction: column; gap: 16px;"></div>
+      </div>
+    </div>
+
+    <!-- Create Community Modal -->
+    <div id="create-community-modal" class="modal-backdrop" onclick="if(event.target === this) window.closeCreateCommunityModal()">
+      <div class="modal-card tournament-modal-card" style="max-width: 440px; padding: 20px; max-height: 90vh; overflow-y: auto;">
+        <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <h2 style="font-size: 18px; font-weight: 900; margin: 0;">🌴 New Community</h2>
+          <button type="button" class="modal-close" onclick="window.closeCreateCommunityModal()">&times;</button>
+        </div>
+        <form onsubmit="window.submitCreateCommunity(event)" style="display: flex; flex-direction: column; gap: 12px;">
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Icon</label>
+            <select id="new-comm-icon" class="form-input" style="width: 100%; padding: 9px 10px; border-radius: 8px; margin-top: 4px;">
+              <option value="🌴">🌴 Palm</option>
+              <option value="🏐">🏐 Volleyball</option>
+              <option value="☀️">☀️ Sun</option>
+              <option value="🌊">🌊 Ocean</option>
+              <option value="🔥">🔥 Fire</option>
+              <option value="🏆">🏆 Trophy</option>
+              <option value="🤙">🤙 Shaka</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Community Name *</label>
+            <input type="text" id="new-comm-name" required placeholder="e.g. Harbor Morning Crew" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Tagline</label>
+            <input type="text" id="new-comm-tagline" placeholder="Good vibes & competitive sand sets" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Home Beach</label>
+            <input type="text" id="new-comm-beach" value="Harbor Beach" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">About</label>
+            <textarea id="new-comm-desc" rows="3" placeholder="Tell players what your community is all about..." class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px; font-weight: 800; border-radius: 10px; background: #0d9488; border: none; cursor: pointer;">Create Community</button>
+        </form>
+      </div>
+    </div>
+
     <!-- Toast Notification Banner -->
     <div id="toast">
       <span>🔔</span>
@@ -1895,6 +2031,6 @@
     </nav>
   </div>
 
-  <script type="module" src="app.js?v=19.0"></script>
+  <script type="module" src="app.js?v=19.1"></script>
 </body>
 </html>

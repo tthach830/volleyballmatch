@@ -10,6 +10,7 @@ public class FirestoreService: ObservableObject {
     private var gamesListener: ListenerRegistration?
     private var slotsListener: ListenerRegistration?
     private var tournamentsListener: ListenerRegistration?
+    private var communitiesListener: ListenerRegistration?
     
     private init() {
         let settings = FirestoreSettings()
@@ -70,7 +71,8 @@ public class FirestoreService: ObservableObject {
         onPlayersUpdate: @escaping ([Player]) -> Void,
         onGamesUpdate: @escaping ([SetGame]) -> Void,
         onSlotsUpdate: @escaping ([AvailabilitySlot]) -> Void,
-        onTournamentsUpdate: (([Tournament]) -> Void)? = nil
+        onTournamentsUpdate: (([Tournament]) -> Void)? = nil,
+        onCommunitiesUpdate: (([Community]) -> Void)? = nil
     ) {
         // Real-time listener for Players
         playersListener = db.collection("players").addSnapshotListener { [weak self] snapshot, error in
@@ -176,6 +178,34 @@ public class FirestoreService: ObservableObject {
                 }
             }
         }
+
+        // Real-time listener for Communities
+        if let onCommunitiesUpdate = onCommunitiesUpdate {
+            communitiesListener = db.collection("communities").addSnapshotListener { [weak self] snapshot, error in
+                if let error = error {
+                    print("❌ [FirestoreService] communitiesListener error: \(error.localizedDescription)")
+                    return
+                }
+                guard let self = self, let documents = snapshot?.documents else { return }
+                let decoder = self.createDecoder()
+                let communities: [Community] = documents.compactMap { doc in
+                    do {
+                        var safeDict = (self.sanitizeForJSON(doc.data()) as? [String: Any]) ?? [:]
+                        if safeDict["id"] == nil {
+                            safeDict["id"] = doc.documentID
+                        }
+                        let data = try JSONSerialization.data(withJSONObject: safeDict)
+                        return try decoder.decode(Community.self, from: data)
+                    } catch {
+                        print("⚠️ Error decoding community \(doc.documentID): \(error)")
+                        return nil
+                    }
+                }
+                DispatchQueue.main.async {
+                    onCommunitiesUpdate(communities)
+                }
+            }
+        }
     }
     
     public func stopListening() {
@@ -183,6 +213,7 @@ public class FirestoreService: ObservableObject {
         gamesListener?.remove()
         slotsListener?.remove()
         tournamentsListener?.remove()
+        communitiesListener?.remove()
     }
     
     // MARK: - Save Operations to Cloud Firestore
@@ -287,6 +318,31 @@ public class FirestoreService: ObservableObject {
         }
         if let raw = rawId, raw != id.uuidString {
             db.collection("tournaments").document(id.uuidString).delete { _ in }
+        }
+    }
+
+    public func saveCommunity(_ community: Community) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(community),
+              var dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+
+        let docId = community.rawId ?? community.id.uuidString
+        if dict["id"] == nil {
+            dict["id"] = docId
+        }
+        db.collection("communities").document(docId).setData(dict, merge: true)
+    }
+
+    public func deleteCommunity(id: UUID, rawId: String? = nil) {
+        let docId = rawId ?? id.uuidString
+        db.collection("communities").document(docId).delete { error in
+            if let error = error {
+                print("Error deleting community from Firestore: \(error.localizedDescription)")
+            }
+        }
+        if let raw = rawId, raw != id.uuidString {
+            db.collection("communities").document(id.uuidString).delete { _ in }
         }
     }
     
