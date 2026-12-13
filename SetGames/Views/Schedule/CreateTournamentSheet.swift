@@ -28,6 +28,11 @@ public struct CreateTournamentSheet: View {
     @State private var isPaid: Bool
     @State private var teamFeeText: String
     @State private var freeAgentFeeText: String
+    @State private var hasEarlyBird: Bool
+    @State private var earlyBirdTeamFeeText: String
+    @State private var earlyBirdFreeAgentFeeText: String
+    @State private var earlyBirdDeadline: Date
+    @State private var didCustomizeEarlyBirdDeadline: Bool = false
     @State private var venmoHandle: String
     @State private var zelleContact: String
     @State private var cardPaymentUrl: String
@@ -64,8 +69,17 @@ public struct CreateTournamentSheet: View {
             _selectedCommunityId = State(initialValue: t.communityId)
             _isMembersOnly = State(initialValue: t.isMembersOnly)
             _isPaid = State(initialValue: t.paymentConfig?.isPaid ?? false)
-            _teamFeeText = State(initialValue: (t.paymentConfig?.teamFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.teamFee ?? 0) : "60")
-            _freeAgentFeeText = State(initialValue: (t.paymentConfig?.freeAgentFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.freeAgentFee ?? 0) : "30")
+            _teamFeeText = State(initialValue: (t.paymentConfig?.teamFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.teamFee ?? 0) : "80")
+            _freeAgentFeeText = State(initialValue: (t.paymentConfig?.freeAgentFee ?? 0) > 0 ? String(format: "%.0f", t.paymentConfig?.freeAgentFee ?? 0) : "35")
+            let ebTeam = t.paymentConfig?.earlyBirdTeamFee ?? 0
+            let ebFA = t.paymentConfig?.earlyBirdFreeAgentFee ?? 0
+            let hasEB = ebTeam > 0 || ebFA > 0 || t.paymentConfig?.earlyBirdDeadline != nil
+            _hasEarlyBird = State(initialValue: hasEB)
+            _earlyBirdTeamFeeText = State(initialValue: ebTeam > 0 ? String(format: "%.0f", ebTeam) : "70")
+            _earlyBirdFreeAgentFeeText = State(initialValue: ebFA > 0 ? String(format: "%.0f", ebFA) : "25")
+            let defaultEbDate = Calendar.current.date(byAdding: .day, value: -14, to: t.date) ?? t.date.addingTimeInterval(-86400 * 14)
+            _earlyBirdDeadline = State(initialValue: t.paymentConfig?.earlyBirdDeadline ?? defaultEbDate)
+            _didCustomizeEarlyBirdDeadline = State(initialValue: t.paymentConfig?.earlyBirdDeadline != nil)
             _venmoHandle = State(initialValue: t.paymentConfig?.venmoHandle ?? "")
             _zelleContact = State(initialValue: t.paymentConfig?.zelleContact ?? "")
             _cardPaymentUrl = State(initialValue: t.paymentConfig?.cardPaymentUrl ?? "")
@@ -85,8 +99,15 @@ public struct CreateTournamentSheet: View {
             _selectedCommunityId = State(initialValue: defaultCommunityId)
             _isMembersOnly = State(initialValue: false)
             _isPaid = State(initialValue: false)
-            _teamFeeText = State(initialValue: "60")
-            _freeAgentFeeText = State(initialValue: "30")
+            _teamFeeText = State(initialValue: "80")
+            _freeAgentFeeText = State(initialValue: "35")
+            let initDate = Date().addingTimeInterval(86400 * 21)
+            _selectedDate = State(initialValue: initDate)
+            _hasEarlyBird = State(initialValue: false)
+            _earlyBirdTeamFeeText = State(initialValue: "70")
+            _earlyBirdFreeAgentFeeText = State(initialValue: "25")
+            let defaultEbDate = Calendar.current.date(byAdding: .day, value: -14, to: initDate) ?? Date().addingTimeInterval(86400 * 7)
+            _earlyBirdDeadline = State(initialValue: defaultEbDate)
             _venmoHandle = State(initialValue: "")
             _zelleContact = State(initialValue: "")
             _cardPaymentUrl = State(initialValue: "")
@@ -123,6 +144,11 @@ public struct CreateTournamentSheet: View {
                     }
                     
                     DatePicker("Date & Start Time", selection: $selectedDate, in: Date()...)
+                        .onChange(of: selectedDate) { newDate in
+                            if !didCustomizeEarlyBirdDeadline {
+                                earlyBirdDeadline = Calendar.current.date(byAdding: .day, value: -14, to: newDate) ?? newDate.addingTimeInterval(-86400 * 14)
+                            }
+                        }
                     
                     TextField("Courts (comma-separated)", text: $courtsString)
                     
@@ -243,10 +269,43 @@ public struct CreateTournamentSheet: View {
                         HStack {
                             Text("Free Agent Fee ($)")
                             Spacer()
-                            TextField("30", text: $freeAgentFeeText)
+                            TextField("35", text: $freeAgentFeeText)
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.trailing)
                                 .frame(width: 90)
+                        }
+                        Toggle("🐦 Early Bird Pricing (2 wks before)", isOn: $hasEarlyBird)
+                        if hasEarlyBird {
+                            HStack {
+                                Text("Early Bird Team ($)")
+                                Spacer()
+                                TextField("70", text: $earlyBirdTeamFeeText)
+                                    .keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 90)
+                            }
+                            HStack {
+                                Text("Early Bird Free Agent ($)")
+                                Spacer()
+                                TextField("25", text: $earlyBirdFreeAgentFeeText)
+                                    .keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 90)
+                            }
+                            DatePicker(
+                                "Early Bird Cutoff",
+                                selection: Binding(
+                                    get: { earlyBirdDeadline },
+                                    set: {
+                                        earlyBirdDeadline = $0
+                                        didCustomizeEarlyBirdDeadline = true
+                                    }
+                                ),
+                                displayedComponents: [.date, .hourAndMinute]
+                            )
+                            Text("Switches to regular fee ($\(teamFeeText)/team) after this deadline.")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
                         TextField("Venmo @Handle (optional)", text: $venmoHandle)
                             .textInputAutocapitalization(.never)
@@ -461,6 +520,9 @@ public struct CreateTournamentSheet: View {
             isPaid: isPaid,
             teamFee: isPaid ? (Double(teamFeeText) ?? 0) : 0,
             freeAgentFee: isPaid ? (Double(freeAgentFeeText) ?? 0) : 0,
+            earlyBirdTeamFee: (isPaid && hasEarlyBird) ? Double(earlyBirdTeamFeeText) : nil,
+            earlyBirdFreeAgentFee: (isPaid && hasEarlyBird) ? Double(earlyBirdFreeAgentFeeText) : nil,
+            earlyBirdDeadline: (isPaid && hasEarlyBird) ? earlyBirdDeadline : nil,
             venmoHandle: venmoHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : venmoHandle.trimmingCharacters(in: .whitespacesAndNewlines),
             zelleContact: zelleContact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : zelleContact.trimmingCharacters(in: .whitespacesAndNewlines),
             cardPaymentUrl: cardPaymentUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : cardPaymentUrl.trimmingCharacters(in: .whitespacesAndNewlines),

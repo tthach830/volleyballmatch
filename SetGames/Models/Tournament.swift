@@ -225,6 +225,9 @@ public struct TournamentPaymentConfig: Codable, Hashable {
     public var isPaid: Bool
     public var teamFee: Double
     public var freeAgentFee: Double
+    public var earlyBirdTeamFee: Double?
+    public var earlyBirdFreeAgentFee: Double?
+    public var earlyBirdDeadline: Date?
     public var venmoHandle: String?
     public var zelleContact: String?
     public var cardPaymentUrl: String?
@@ -234,6 +237,9 @@ public struct TournamentPaymentConfig: Codable, Hashable {
         isPaid: Bool = false,
         teamFee: Double = 0,
         freeAgentFee: Double = 0,
+        earlyBirdTeamFee: Double? = nil,
+        earlyBirdFreeAgentFee: Double? = nil,
+        earlyBirdDeadline: Date? = nil,
         venmoHandle: String? = nil,
         zelleContact: String? = nil,
         cardPaymentUrl: String? = nil,
@@ -242,6 +248,9 @@ public struct TournamentPaymentConfig: Codable, Hashable {
         self.isPaid = isPaid
         self.teamFee = teamFee
         self.freeAgentFee = freeAgentFee
+        self.earlyBirdTeamFee = earlyBirdTeamFee
+        self.earlyBirdFreeAgentFee = earlyBirdFreeAgentFee
+        self.earlyBirdDeadline = earlyBirdDeadline
         self.venmoHandle = venmoHandle
         self.zelleContact = zelleContact
         self.cardPaymentUrl = cardPaymentUrl
@@ -249,7 +258,7 @@ public struct TournamentPaymentConfig: Codable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case isPaid, teamFee, freeAgentFee, venmoHandle, zelleContact, cardPaymentUrl, paymentInstructions
+        case isPaid, teamFee, freeAgentFee, earlyBirdTeamFee, earlyBirdFreeAgentFee, earlyBirdDeadline, venmoHandle, zelleContact, cardPaymentUrl, paymentInstructions
     }
 
     public init(from decoder: Decoder) throws {
@@ -257,10 +266,50 @@ public struct TournamentPaymentConfig: Codable, Hashable {
         isPaid = (try? container.decode(Bool.self, forKey: .isPaid)) ?? false
         teamFee = (try? container.decode(Double.self, forKey: .teamFee)) ?? 0
         freeAgentFee = (try? container.decode(Double.self, forKey: .freeAgentFee)) ?? 0
+        earlyBirdTeamFee = try? container.decodeIfPresent(Double.self, forKey: .earlyBirdTeamFee)
+        earlyBirdFreeAgentFee = try? container.decodeIfPresent(Double.self, forKey: .earlyBirdFreeAgentFee)
+        if let ebDate = try? container.decodeIfPresent(Date.self, forKey: .earlyBirdDeadline) {
+            earlyBirdDeadline = ebDate
+        } else if let ebStr = try? container.decodeIfPresent(String.self, forKey: .earlyBirdDeadline), !ebStr.isEmpty {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let isoBasic = ISO8601DateFormatter()
+            earlyBirdDeadline = iso.date(from: ebStr) ?? isoBasic.date(from: ebStr)
+        } else {
+            earlyBirdDeadline = nil
+        }
         venmoHandle = try? container.decodeIfPresent(String.self, forKey: .venmoHandle)
         zelleContact = try? container.decodeIfPresent(String.self, forKey: .zelleContact)
         cardPaymentUrl = try? container.decodeIfPresent(String.self, forKey: .cardPaymentUrl)
         paymentInstructions = try? container.decodeIfPresent(String.self, forKey: .paymentInstructions)
+    }
+
+    public func effectiveEarlyBirdDeadline(for tournamentDate: Date) -> Date? {
+        if let explicit = earlyBirdDeadline { return explicit }
+        let hasEb = (earlyBirdTeamFee ?? 0) > 0 || (earlyBirdFreeAgentFee ?? 0) > 0
+        guard hasEb else { return nil }
+        return Calendar.current.date(byAdding: .day, value: -14, to: tournamentDate)
+    }
+
+    public func isEarlyBirdActive(for tournamentDate: Date, now: Date = Date()) -> Bool {
+        guard isPaid else { return false }
+        let hasEb = (earlyBirdTeamFee ?? 0) > 0 || (earlyBirdFreeAgentFee ?? 0) > 0
+        guard hasEb, let cutoff = effectiveEarlyBirdDeadline(for: tournamentDate) else { return false }
+        return now <= cutoff
+    }
+
+    public func currentTeamFee(for tournamentDate: Date, now: Date = Date()) -> Double {
+        if isEarlyBirdActive(for: tournamentDate, now: now), let eb = earlyBirdTeamFee, eb > 0 {
+            return eb
+        }
+        return teamFee
+    }
+
+    public func currentFreeAgentFee(for tournamentDate: Date, now: Date = Date()) -> Double {
+        if isEarlyBirdActive(for: tournamentDate, now: now), let eb = earlyBirdFreeAgentFee, eb > 0 {
+            return eb
+        }
+        return freeAgentFee
     }
 
     public var cleanVenmoHandle: String? {
@@ -968,7 +1017,7 @@ public struct Tournament: Identifiable, Codable, Hashable {
 
     public var isPaidTournament: Bool {
         guard let cfg = paymentConfig, cfg.isPaid else { return false }
-        return cfg.teamFee > 0 || cfg.freeAgentFee > 0
+        return cfg.teamFee > 0 || cfg.freeAgentFee > 0 || (cfg.earlyBirdTeamFee ?? 0) > 0 || (cfg.earlyBirdFreeAgentFee ?? 0) > 0
     }
 
     public func evaluatePromoCode(

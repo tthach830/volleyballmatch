@@ -1435,7 +1435,7 @@
 
           <div>
             <label style="font-size: 12px; font-weight: 700; color: var(--text-muted, #94a3b8);">Date & Time</label>
-            <input type="datetime-local" id="new-tourn-date" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
+            <input type="datetime-local" id="new-tourn-date" onchange="window.syncDefaultEarlyBirdDeadline()" class="form-input" style="width: 100%; padding: 10px; border-radius: 8px; margin-top: 4px;">
           </div>
 
           <div>
@@ -1512,11 +1512,33 @@
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                 <div>
                   <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Team Fee ($)</label>
-                  <input type="number" id="new-tourn-team-fee" value="60" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+                  <input type="number" id="new-tourn-team-fee" value="80" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
                 </div>
                 <div>
                   <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Free Agent Fee ($)</label>
-                  <input type="number" id="new-tourn-fa-fee" value="30" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+                  <input type="number" id="new-tourn-fa-fee" value="35" min="0" step="1" class="form-input" style="width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 3px;">
+                </div>
+              </div>
+              <div style="background: rgba(22, 163, 74, 0.08); border: 1px solid rgba(22, 163, 74, 0.25); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; cursor: pointer; color: #22c55e;">
+                  <input type="checkbox" id="new-tourn-has-earlybird" onchange="window.toggleTournamentEarlyBirdFields()" style="accent-color: #16a34a;">
+                  🐦 Early Bird Pricing (2 weeks before)
+                </label>
+                <div id="new-tourn-earlybird-fields" style="display: none; flex-direction: column; gap: 8px;">
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div>
+                      <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Early Bird Team ($)</label>
+                      <input type="number" id="new-tourn-eb-team-fee" value="70" min="0" step="1" class="form-input" style="width: 100%; padding: 7px 10px; border-radius: 8px; margin-top: 3px;">
+                    </div>
+                    <div>
+                      <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Early Bird Free Agent ($)</label>
+                      <input type="number" id="new-tourn-eb-fa-fee" value="25" min="0" step="1" class="form-input" style="width: 100%; padding: 7px 10px; border-radius: 8px; margin-top: 3px;">
+                    </div>
+                  </div>
+                  <div>
+                    <label style="font-size: 11px; font-weight: 700; color: var(--text-muted, #94a3b8);">Early Bird Cutoff (defaults to 2 wks before tournament)</label>
+                    <input type="datetime-local" id="new-tourn-eb-deadline" oninput="window.didCustomizeEbDeadline = true" class="form-input" style="width: 100%; padding: 7px 10px; border-radius: 8px; margin-top: 3px;">
+                  </div>
                 </div>
               </div>
               <div>
@@ -2085,6 +2107,6 @@
     </nav>
   </div>
 
-  <script type="module" src="app.js?v=19.5"></script>
+  <script type="module" src="app.js?v=19.6"></script>
 </body>
 </html>

@@ -411,13 +411,17 @@ public struct TournamentDetailView: View {
                         .foregroundColor(.purple)
                 }
 
-                if let cfg = t.paymentConfig, cfg.isPaid, cfg.teamFee > 0 {
-                    Text("💵 $\(Int(cfg.teamFee))")
-                        .font(.system(size: 10, weight: .black))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.yellow.opacity(0.2)))
-                        .foregroundColor(.orange)
+                if let cfg = t.paymentConfig, cfg.isPaid {
+                    let activeFee = cfg.currentTeamFee(for: t.date)
+                    if activeFee > 0 {
+                        let isEB = cfg.isEarlyBirdActive(for: t.date)
+                        Text(isEB ? "🐦 Early Bird $\(Int(activeFee))" : "💵 $\(Int(activeFee))")
+                            .font(.system(size: 10, weight: .black))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(isEB ? Color.green.opacity(0.2) : Color.yellow.opacity(0.2)))
+                            .foregroundColor(isEB ? .green : .orange)
+                    }
                 }
             }
             
@@ -1610,13 +1614,22 @@ public struct TournamentDetailView: View {
                     }
                     Spacer()
                     if let cfg = t.paymentConfig {
-                        Text("$\(Int(cfg.teamFee))/team")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.green.opacity(0.18))
-                            .foregroundColor(.green)
-                            .cornerRadius(8)
+                        let activeFee = cfg.currentTeamFee(for: t.date)
+                        let isEB = cfg.isEarlyBirdActive(for: t.date)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(isEB ? "🐦 $\(Int(activeFee))/team" : "$\(Int(activeFee))/team")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.green.opacity(0.18))
+                                .foregroundColor(.green)
+                                .cornerRadius(8)
+                            if isEB, let cutoff = cfg.effectiveEarlyBirdDeadline(for: t.date) {
+                                Text("Reg $\(Int(cfg.teamFee)) after \(cutoff.formatted(date: .abbreviated, time: .omitted))")
+                                    .font(.system(size: 9))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
                 }
                 .padding(12)

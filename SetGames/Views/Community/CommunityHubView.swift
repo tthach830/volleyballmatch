@@ -5,6 +5,7 @@ public struct CommunityHubView: View {
     @Environment(\.dismiss) var dismiss
     @State private var selectedCommunity: Community?
     @State private var showingCreateCommunity = false
+    @State private var directPromoCommunityId: UUID? = nil
 
     public init(dataManager: DataManager) {
         self.dataManager = dataManager
@@ -40,6 +41,8 @@ public struct CommunityHubView: View {
                                 community: community,
                                 dataManager: dataManager,
                                 onTap: { selectedCommunity = community },
+                                onManagePromos: { selectedCommunity = community },
+                                onAddPromo: { directPromoCommunityId = community.id },
                                 onToggleJoin: {
                                     if dataManager.isPlayerMember(of: community.id) {
                                         dataManager.leaveCommunity(communityId: community.id)
@@ -81,18 +84,34 @@ public struct CommunityHubView: View {
             .sheet(isPresented: $showingCreateCommunity) {
                 CreateCommunitySheet(dataManager: dataManager)
             }
+            .sheet(item: Binding(
+                get: { directPromoCommunityId.map { PromoTargetId(id: $0) } },
+                set: { directPromoCommunityId = $0?.id }
+            )) { target in
+                CommunityPromoEditorSheet(communityId: target.id, existingPromo: nil, dataManager: dataManager)
+            }
         }
     }
+}
+
+private struct PromoTargetId: Identifiable {
+    let id: UUID
 }
 
 struct CommunityCardView: View {
     let community: Community
     @ObservedObject var dataManager: DataManager
     let onTap: () -> Void
+    let onManagePromos: () -> Void
+    let onAddPromo: () -> Void
     let onToggleJoin: () -> Void
 
     private var isMember: Bool {
         dataManager.isPlayerMember(of: community.id)
+    }
+
+    private var isAdmin: Bool {
+        dataManager.isCommunityAdmin(communityId: community.id)
     }
 
     private var communityTournamentsCount: Int {
@@ -177,6 +196,35 @@ struct CommunityCardView: View {
                             .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                }
+
+                if isAdmin {
+                    Divider()
+                    HStack(spacing: 8) {
+                        Button(action: onManagePromos) {
+                            Label("Promo Codes (\(community.promoCodes.count))", systemImage: "ticket.fill")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.orange.opacity(0.16))
+                                .foregroundColor(.orange)
+                                .cornerRadius(8)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: onAddPromo) {
+                            Label("Add Promo", systemImage: "plus.circle.fill")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.orange)
+                                .foregroundColor(.white)
+                                .cornerRadius(8)
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
                 }
             }
             .padding(16)
@@ -572,14 +620,18 @@ public struct CommunityDetailView: View {
 
     @ViewBuilder
     private func communityMemberRow(player: Player, comm: Community) -> some View {
+        let canManageRoles = (dataManager.currentUser?.isRoot == true) || (comm.founderPlayerId == dataManager.currentUser?.id)
+        let isFounder = (comm.founderPlayerId == player.id)
+        let isMemberAdmin = comm.isAdmin(playerId: player.id)
+
         HStack(spacing: 12) {
             PlayerAvatarView(player: player, dimension: 38)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(player.name)
                         .font(.subheadline.bold())
-                    if comm.isAdmin(playerId: player.id) {
-                        Text("ORGANIZER")
+                    if isMemberAdmin {
+                        Text(isFounder ? "FOUNDER" : "ADMIN")
                             .font(.system(size: 9, weight: .black))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -592,6 +644,18 @@ public struct CommunityDetailView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
+            if canManageRoles && !isFounder {
+                Button(isMemberAdmin ? "Remove Admin" : "Make Admin") {
+                    dataManager.toggleCommunityAdmin(communityId: comm.id, playerId: player.id)
+                }
+                .font(.caption2.bold())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(isMemberAdmin ? Color.red.opacity(0.15) : Color.teal.opacity(0.18))
+                .foregroundColor(isMemberAdmin ? .red : .teal)
+                .cornerRadius(8)
+                .buttonStyle(.plain)
+            }
             RatingBadge(rating: player.rating)
         }
         .padding(10)

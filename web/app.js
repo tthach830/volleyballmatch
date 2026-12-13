@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.5";
+} from "./firebase-config.js?v=19.6";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -5021,11 +5021,14 @@ export function renderTournamentCardHtml(t, currentUserId, index = 0) {
               🔒 Members
             </span>
           ` : ''}
-          ${(t.paymentConfig?.isPaid && Number(t.paymentConfig.teamFee) > 0) ? `
-            <span style="font-size: 10px; font-weight: 800; background: rgba(234, 179, 8, 0.2); color: #facc15; padding: 2px 7px; border-radius: 999px;">
-              💵 $${Number(t.paymentConfig.teamFee)}/team
-            </span>
-          ` : ''}
+          ${(() => {
+            const eb = window.getTournamentEarlyBirdInfo ? window.getTournamentEarlyBirdInfo(t) : null;
+            if (!eb || !eb.isPaid || eb.currentTeamFee <= 0) return '';
+            if (eb.isEarlyBirdActive) {
+              return `<span style="font-size: 10px; font-weight: 800; background: rgba(22, 163, 74, 0.22); color: #4ade80; padding: 2px 7px; border-radius: 999px;">🐦 Early Bird $${Number(eb.currentTeamFee)}/team</span>`;
+            }
+            return `<span style="font-size: 10px; font-weight: 800; background: rgba(234, 179, 8, 0.2); color: #facc15; padding: 2px 7px; border-radius: 999px;">💵 $${Number(eb.currentTeamFee)}/team</span>`;
+          })()}
           <span style="font-size: 10px; font-weight: 800; background: rgba(8, 145, 178, 0.25); color: #22d3ee; padding: 2px 7px; border-radius: 999px;">
             ${getEffectiveTournamentFormat(t) === '4v4' ? '🏐 4v4 Quads' : '👥 2v2 Doubles'}
           </span>
@@ -11846,11 +11849,14 @@ window.renderTournamentDetail = function() {
                 🔒 Members Only
               </div>
             ` : ''}
-            ${(t.paymentConfig?.isPaid && Number(t.paymentConfig.teamFee) > 0) ? `
-              <div style="font-size: 11px; font-weight: 800; color: #b45309; background: rgba(234,179,8,0.18); padding: 2px 8px; border-radius: 20px;">
-                💵 $${Number(t.paymentConfig.teamFee)}/team
-              </div>
-            ` : ''}
+            ${(() => {
+              const eb = window.getTournamentEarlyBirdInfo ? window.getTournamentEarlyBirdInfo(t) : null;
+              if (!eb || !eb.isPaid || eb.currentTeamFee <= 0) return '';
+              if (eb.isEarlyBirdActive) {
+                return `<div style="font-size: 11px; font-weight: 800; color: #16a34a; background: rgba(22,163,74,0.16); padding: 2px 8px; border-radius: 20px;">🐦 Early Bird $${Number(eb.currentTeamFee)}/team (Reg $${Number(eb.regularTeamFee)})</div>`;
+              }
+              return `<div style="font-size: 11px; font-weight: 800; color: #b45309; background: rgba(234,179,8,0.18); padding: 2px 8px; border-radius: 20px;">💵 $${Number(eb.currentTeamFee)}/team</div>`;
+            })()}
           </div>
           <h2 style="font-size: 18px; font-weight: 800; margin: 2px 0 4px 0; color: var(--text-main, #0f172a);">${t.title}</h2>
           <div style="font-size: 12px; color: var(--text-muted, #64748b);">
@@ -12370,7 +12376,8 @@ window.renderTournamentDetail = function() {
       </div>
     `;
   } else if (window.activeTournamentSubTab === "roster") {
-    const isPaidTourn = !!(t.paymentConfig?.isPaid && (Number(t.paymentConfig.teamFee) > 0 || Number(t.paymentConfig.freeAgentFee) > 0));
+    const ebInfo = window.getTournamentEarlyBirdInfo(t);
+    const isPaidTourn = !!(ebInfo.isPaid && (ebInfo.currentTeamFee > 0 || ebInfo.currentFreeAgentFee > 0 || ebInfo.regularTeamFee > 0 || ebInfo.regularFreeAgentFee > 0));
     const settledTeamsCount = divTeams.filter(tm => tm.paymentStatus === "paid" || tm.paymentStatus === "waived").length;
     const totalCollected = divTeams.reduce((sum, tm) => sum + (tm.paymentStatus === "paid" ? Math.max(Number(tm.amountPaid) || 0, Number(tm.amountDue) || 0) : 0), 0)
       + divFreeAgents.reduce((sum, fa) => sum + (fa.paymentStatus === "paid" ? Math.max(Number(fa.amountPaid) || 0, Number(fa.amountDue) || 0) : 0), 0);
@@ -12398,8 +12405,8 @@ window.renderTournamentDetail = function() {
               <div style="font-size: 10px; font-weight: 900; color: #ea580c; text-transform: uppercase;">💵 Entry Payments</div>
               <div style="font-size: 12px; font-weight: 700; color: var(--text-main, #0f172a);">${settledTeamsCount}/${divTeams.length} teams settled • $${Math.round(totalCollected)} collected</div>
             </div>
-            <div style="font-size: 11px; font-weight: 800; color: #16a34a; background: rgba(22,163,74,0.12); padding: 4px 10px; border-radius: 8px;">
-              $${Number(t.paymentConfig.teamFee)}/team
+            <div style="font-size: 11px; font-weight: 800; color: #16a34a; background: rgba(22,163,74,0.12); padding: 4px 10px; border-radius: 8px; text-align: right;">
+              ${ebInfo.isEarlyBirdActive ? `<div>🐦 $${Number(ebInfo.currentTeamFee)}/team</div><div style="font-size: 9px; color: var(--text-muted, #64748b);">Reg $${Number(ebInfo.regularTeamFee)} after ${ebInfo.deadlineDate ? ebInfo.deadlineDate.toLocaleDateString() : ''}</div>` : `$${Number(ebInfo.currentTeamFee)}/team`}
             </div>
           </div>
         ` : ''}
@@ -14744,10 +14751,39 @@ window.cleanVenmoHandle = function(raw) {
   return s || null;
 };
 
+window.getTournamentEarlyBirdInfo = function(t) {
+  const cfg = t?.paymentConfig || {};
+  const regularTeamFee = Number(cfg.teamFee) || 0;
+  const regularFreeAgentFee = Number(cfg.freeAgentFee) || 0;
+  const ebTeamFee = Number(cfg.earlyBirdTeamFee) || 0;
+  const ebFreeAgentFee = Number(cfg.earlyBirdFreeAgentFee) || 0;
+  let deadlineDate = null;
+  if (cfg.earlyBirdDeadline) {
+    const parsed = new Date(cfg.earlyBirdDeadline);
+    if (!isNaN(parsed.getTime())) deadlineDate = parsed;
+  } else if ((ebTeamFee > 0 || ebFreeAgentFee > 0) && t?.date) {
+    const td = new Date(t.date);
+    if (!isNaN(td.getTime())) {
+      deadlineDate = new Date(td.getTime() - 14 * 24 * 60 * 60 * 1000);
+    }
+  }
+  const hasEb = ebTeamFee > 0 || ebFreeAgentFee > 0;
+  const isEarlyBirdActive = Boolean(cfg.isPaid && hasEb && deadlineDate && Date.now() <= deadlineDate.getTime());
+  return {
+    isPaid: Boolean(cfg.isPaid),
+    isEarlyBirdActive,
+    deadlineDate,
+    regularTeamFee,
+    regularFreeAgentFee,
+    currentTeamFee: (isEarlyBirdActive && ebTeamFee > 0) ? ebTeamFee : regularTeamFee,
+    currentFreeAgentFee: (isEarlyBirdActive && ebFreeAgentFee > 0) ? ebFreeAgentFee : regularFreeAgentFee
+  };
+};
+
 window.getTournamentBaseFee = function(t, mode) {
-  const cfg = t?.paymentConfig;
-  if (!cfg || !cfg.isPaid) return 0;
-  return mode === "free_agent" ? (Number(cfg.freeAgentFee) || 0) : (Number(cfg.teamFee) || 0);
+  const info = window.getTournamentEarlyBirdInfo(t);
+  if (!info.isPaid) return 0;
+  return mode === "free_agent" ? info.currentFreeAgentFee : info.currentTeamFee;
 };
 
 window.getPromoCodeStatus = function(promo) {
@@ -14909,12 +14945,18 @@ window.renderTournamentSignUpBody = function() {
 
   const buildCheckoutHtml = () => {
     if (!cfg.isPaid || baseFee <= 0) return "";
+    const eb = window.getTournamentEarlyBirdInfo(t);
+    const regularFee = window.tournamentSignUpMode === "free_agent" ? eb.regularFreeAgentFee : eb.regularTeamFee;
+    const strikeFee = discountAmt > 0 ? baseFee : ((eb.isEarlyBirdActive && regularFee > baseFee) ? regularFee : 0);
     return `
       <div style="background: rgba(234,88,12,0.08); border: 1px solid rgba(234,88,12,0.28); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px;">
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="font-size: 12px; font-weight: 800; color: #ea580c;">💵 ENTRY FEE & PAYMENT</span>
+          <div>
+            <span style="font-size: 12px; font-weight: 800; color: #ea580c;">💵 ENTRY FEE & PAYMENT</span>
+            ${eb.isEarlyBirdActive && eb.deadlineDate ? `<div style="font-size: 10px; font-weight: 700; color: #16a34a;">🐦 Early Bird until ${eb.deadlineDate.toLocaleDateString()} (Reg $${regularFee})</div>` : ""}
+          </div>
           <div style="display: flex; align-items: baseline; gap: 6px;">
-            ${discountAmt > 0 ? `<span style="font-size: 12px; text-decoration: line-through; color: var(--text-muted, #94a3b8);">$${baseFee.toFixed(2)}</span>` : ""}
+            ${strikeFee > 0 ? `<span style="font-size: 12px; text-decoration: line-through; color: var(--text-muted, #94a3b8);">$${strikeFee.toFixed(2)}</span>` : ""}
             <span style="font-size: 17px; font-weight: 900; color: ${finalFee === 0 ? "#16a34a" : "#ea580c"};">$${finalFee.toFixed(2)}</span>
           </div>
         </div>
@@ -15585,8 +15627,15 @@ window.openCreateTournamentModal = function(defaultCommunityId = null) {
 
   const isPaidEl = document.getElementById("new-tourn-is-paid");
   if (isPaidEl) isPaidEl.checked = false;
-  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = "60";
-  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = "30";
+  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = "80";
+  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = "35";
+  const hasEbEl = document.getElementById("new-tourn-has-earlybird");
+  if (hasEbEl) hasEbEl.checked = false;
+  if (document.getElementById("new-tourn-eb-team-fee")) document.getElementById("new-tourn-eb-team-fee").value = "70";
+  if (document.getElementById("new-tourn-eb-fa-fee")) document.getElementById("new-tourn-eb-fa-fee").value = "25";
+  window.didCustomizeEbDeadline = false;
+  window.syncDefaultEarlyBirdDeadline();
+  window.toggleTournamentEarlyBirdFields();
   if (document.getElementById("new-tourn-venmo")) document.getElementById("new-tourn-venmo").value = "";
   if (document.getElementById("new-tourn-zelle")) document.getElementById("new-tourn-zelle").value = "";
   if (document.getElementById("new-tourn-card-url")) document.getElementById("new-tourn-card-url").value = "";
@@ -15698,8 +15747,25 @@ window.openEditTournamentModal = function(tournamentId) {
   const pcfg = t.paymentConfig || {};
   const isPaidEl = document.getElementById("new-tourn-is-paid");
   if (isPaidEl) isPaidEl.checked = !!pcfg.isPaid;
-  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = pcfg.teamFee ? String(pcfg.teamFee) : "60";
-  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = pcfg.freeAgentFee ? String(pcfg.freeAgentFee) : "30";
+  if (document.getElementById("new-tourn-team-fee")) document.getElementById("new-tourn-team-fee").value = pcfg.teamFee ? String(pcfg.teamFee) : "80";
+  if (document.getElementById("new-tourn-fa-fee")) document.getElementById("new-tourn-fa-fee").value = pcfg.freeAgentFee ? String(pcfg.freeAgentFee) : "35";
+  const hasEB = Boolean((Number(pcfg.earlyBirdTeamFee) || 0) > 0 || (Number(pcfg.earlyBirdFreeAgentFee) || 0) > 0 || pcfg.earlyBirdDeadline);
+  const hasEbEl = document.getElementById("new-tourn-has-earlybird");
+  if (hasEbEl) hasEbEl.checked = hasEB;
+  if (document.getElementById("new-tourn-eb-team-fee")) document.getElementById("new-tourn-eb-team-fee").value = pcfg.earlyBirdTeamFee ? String(pcfg.earlyBirdTeamFee) : "70";
+  if (document.getElementById("new-tourn-eb-fa-fee")) document.getElementById("new-tourn-eb-fa-fee").value = pcfg.earlyBirdFreeAgentFee ? String(pcfg.earlyBirdFreeAgentFee) : "25";
+  window.didCustomizeEbDeadline = Boolean(pcfg.earlyBirdDeadline);
+  const ebDeadEl = document.getElementById("new-tourn-eb-deadline");
+  if (ebDeadEl) {
+    if (pcfg.earlyBirdDeadline) {
+      const ed = new Date(pcfg.earlyBirdDeadline);
+      const pad = n => String(n).padStart(2, '0');
+      ebDeadEl.value = !isNaN(ed.getTime()) ? `${ed.getFullYear()}-${pad(ed.getMonth()+1)}-${pad(ed.getDate())}T${pad(ed.getHours())}:${pad(ed.getMinutes())}` : "";
+    } else {
+      window.syncDefaultEarlyBirdDeadline();
+    }
+  }
+  window.toggleTournamentEarlyBirdFields();
   if (document.getElementById("new-tourn-venmo")) document.getElementById("new-tourn-venmo").value = pcfg.venmoHandle || "";
   if (document.getElementById("new-tourn-zelle")) document.getElementById("new-tourn-zelle").value = pcfg.zelleContact || "";
   if (document.getElementById("new-tourn-card-url")) document.getElementById("new-tourn-card-url").value = pcfg.cardPaymentUrl || "";
@@ -15764,10 +15830,26 @@ window.submitCreateTournament = function(e) {
     const selectedCommObj = selectedCommId ? (state.communities || []).find(c => isSamePlayer(c.id, selectedCommId)) : null;
     const isMembersOnly = !!(selectedCommId && document.getElementById("new-tourn-members-only")?.checked === true);
     const isPaid = document.getElementById("new-tourn-is-paid")?.checked === true;
+    const hasEarlyBird = isPaid && (document.getElementById("new-tourn-has-earlybird")?.checked === true);
+    let ebDeadlineIso = null;
+    if (hasEarlyBird) {
+      const rawEb = document.getElementById("new-tourn-eb-deadline")?.value;
+      if (rawEb) {
+        const parsed = new Date(rawEb);
+        if (!isNaN(parsed.getTime())) ebDeadlineIso = parsed.toISOString();
+      }
+      if (!ebDeadlineIso && dateVal) {
+        const td = new Date(dateVal);
+        if (!isNaN(td.getTime())) ebDeadlineIso = new Date(td.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
+      }
+    }
     const paymentConfig = {
       isPaid,
       teamFee: isPaid ? (parseFloat(document.getElementById("new-tourn-team-fee")?.value) || 0) : 0,
       freeAgentFee: isPaid ? (parseFloat(document.getElementById("new-tourn-fa-fee")?.value) || 0) : 0,
+      earlyBirdTeamFee: hasEarlyBird ? (parseFloat(document.getElementById("new-tourn-eb-team-fee")?.value) || null) : null,
+      earlyBirdFreeAgentFee: hasEarlyBird ? (parseFloat(document.getElementById("new-tourn-eb-fa-fee")?.value) || null) : null,
+      earlyBirdDeadline: ebDeadlineIso,
       venmoHandle: (document.getElementById("new-tourn-venmo")?.value || "").trim() || null,
       zelleContact: (document.getElementById("new-tourn-zelle")?.value || "").trim() || null,
       cardPaymentUrl: (document.getElementById("new-tourn-card-url")?.value || "").trim() || null,
@@ -16464,6 +16546,25 @@ window.leaveCommunityWeb = function(communityId) {
   }
 };
 
+window.toggleTournamentEarlyBirdFields = function() {
+  const checked = document.getElementById("new-tourn-has-earlybird")?.checked === true;
+  const fields = document.getElementById("new-tourn-earlybird-fields");
+  if (fields) fields.style.display = checked ? "flex" : "none";
+};
+
+window.syncDefaultEarlyBirdDeadline = function() {
+  if (window.didCustomizeEbDeadline) return;
+  const dateVal = document.getElementById("new-tourn-date")?.value;
+  const ebEl = document.getElementById("new-tourn-eb-deadline");
+  if (!dateVal || !ebEl) return;
+  const td = new Date(dateVal);
+  if (isNaN(td.getTime())) return;
+  const cutoff = new Date(td.getTime() - 14 * 24 * 60 * 60 * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  ebEl.value = `${cutoff.getFullYear()}-${pad(cutoff.getMonth()+1)}-${pad(cutoff.getDate())}T${pad(cutoff.getHours())}:${pad(cutoff.getMinutes())}`;
+};
+
+window.renderTournamentCardHtml_noop_anchor = null;
 window.openCommunitiesModal = function() {
   state.ensureDefaultCommunitiesExist(true);
   window.renderCommunitiesList();
@@ -16494,6 +16595,8 @@ window.renderCommunitiesList = function() {
 
   container.innerHTML = list.map(comm => {
     const isMember = window.isPlayerCommunityMember(comm.id);
+    const isAdmin = window.isCommunityAdminWeb(comm, state.currentUser);
+    const promoCount = Array.isArray(comm.promoCodes) ? comm.promoCodes.length : 0;
     const tourneyCount = (state.tournaments || []).filter(t => t.communityId && isSamePlayer(t.communityId, comm.id)).length;
     const isFeatured = String(comm.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID;
     return `
@@ -16521,6 +16624,12 @@ window.renderCommunitiesList = function() {
             ${isMember ? 'Joined ✓' : 'Join Community'}
           </button>
         </div>
+        ${isAdmin ? `
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid rgba(148,163,184,0.18); padding-top: 8px;">
+            <button type="button" onclick="event.stopPropagation(); window.openCommunityDetailModal('${comm.id}')" style="padding: 5px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: rgba(234,88,12,0.16); color: #fb923c;">🎟️ Promo Codes (${promoCount})</button>
+            <button type="button" onclick="event.stopPropagation(); window.openCommunityPromoModal('${comm.id}', null)" style="padding: 5px 10px; border-radius: 8px; border: none; font-size: 11px; font-weight: 800; cursor: pointer; background: #ea580c; color: #fff;">+ Add Promo</button>
+          </div>
+        ` : ''}
       </div>
     `;
   }).join("");
@@ -16628,15 +16737,32 @@ window.renderCommunityDetail = function() {
         <div style="font-size: 12px; color: var(--text-muted, #94a3b8); padding: 10px; background: rgba(148,163,184,0.08); border-radius: 10px;">No members yet — be the first to join!</div>
       ` : `
         <div style="display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;">
-          ${members.map(p => `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 10px; background: rgba(148,163,184,0.08);">
-              <div>
-                <div style="font-size: 13px; font-weight: 700;">${getPlayerDisplayName(p)}</div>
-                <div style="font-size: 11px; color: var(--text-muted, #94a3b8);">${p.homeBeach || 'Harbor Beach'} • ${p.rating || 'Player'}</div>
-              </div>
-              <span style="font-size: 11px; font-weight: 800; color: #0284c7;">${p.rating || 'Player'}</span>
-            </div>
-          `).join("")}
+          ${(() => {
+            const canManageRoles = Boolean(isRootUser(state.currentUser) || (comm.founderPlayerId && isSamePlayer(comm.founderPlayerId, state.currentUser?.id)));
+            return members.map(p => {
+              const isFounder = Boolean(comm.founderPlayerId && isSamePlayer(comm.founderPlayerId, p.id));
+              const isMemberAdmin = window.isCommunityAdminWeb(comm, p);
+              return `
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(148,163,184,0.08);">
+                  <div>
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                      <span style="font-size: 13px; font-weight: 700;">${getPlayerDisplayName(p)}</span>
+                      ${isMemberAdmin ? `<span style="font-size: 9px; font-weight: 900; color: #ea580c; background: rgba(234,88,12,0.18); padding: 1px 6px; border-radius: 999px;">${isFounder ? 'FOUNDER' : 'ADMIN'}</span>` : ''}
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-muted, #94a3b8);">${p.homeBeach || 'Harbor Beach'} • ${p.rating || 'Player'}</div>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    ${(canManageRoles && !isFounder) ? `
+                      <button type="button" onclick="window.toggleCommunityAdminWeb('${comm.id}', '${p.id}')" style="padding: 4px 8px; border-radius: 6px; border: none; font-size: 10px; font-weight: 800; cursor: pointer; background: ${isMemberAdmin ? 'rgba(239,68,68,0.15)' : 'rgba(13,148,136,0.2)'}; color: ${isMemberAdmin ? '#ef4444' : '#2dd4bf'};">
+                        ${isMemberAdmin ? 'Remove Admin' : 'Make Admin'}
+                      </button>
+                    ` : ''}
+                    <span style="font-size: 11px; font-weight: 800; color: #0284c7;">${p.rating || 'Player'}</span>
+                  </div>
+                </div>
+              `;
+            }).join("");
+          })()}
         </div>
       `}
     </div>
@@ -16712,7 +16838,8 @@ window.updateTournamentEntryPaymentStatus = function(tournamentId, kind, entryId
   if (!entry) return;
   entry.paymentStatus = newStatus;
   if (newStatus === "paid") {
-    const fallbackFee = kind === "freeAgent" ? (Number(t.paymentConfig?.freeAgentFee) || 0) : (Number(t.paymentConfig?.teamFee) || 0);
+    const eb = window.getTournamentEarlyBirdInfo(t);
+    const fallbackFee = kind === "freeAgent" ? eb.currentFreeAgentFee : eb.currentTeamFee;
     entry.amountPaid = Math.max(Number(entry.amountDue) || 0, fallbackFee);
     entry.paidAt = new Date().toISOString();
   } else if (newStatus === "waived") {
@@ -16849,4 +16976,24 @@ window.deleteCommunityPromoCode = function(communityId, promoId) {
   saveCommunityToFirestore(comm);
   window.renderCommunityDetail();
   showToast("Promo code deleted.");
+};
+
+window.toggleCommunityAdminWeb = function(communityId, playerId) {
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, communityId));
+  if (!comm) return;
+  const canManage = isRootUser(state.currentUser) || (comm.founderPlayerId && isSamePlayer(comm.founderPlayerId, state.currentUser?.id));
+  if (!canManage) return showToast("Only the founder or RunWild can manage admins.");
+  if (comm.founderPlayerId && isSamePlayer(comm.founderPlayerId, playerId)) return;
+  comm.adminPlayerIds = Array.isArray(comm.adminPlayerIds) ? comm.adminPlayerIds : [];
+  const exists = comm.adminPlayerIds.some(id => isSamePlayer(id, playerId));
+  if (exists) {
+    comm.adminPlayerIds = comm.adminPlayerIds.filter(id => !isSamePlayer(id, playerId));
+  } else {
+    comm.adminPlayerIds.push(playerId);
+  }
+  state.saveLocal();
+  saveCommunityToFirestore(comm);
+  window.renderCommunityDetail();
+  window.renderCommunitiesList();
+  showToast(exists ? "Removed community admin." : "Granted community admin access!");
 };

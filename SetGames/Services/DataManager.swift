@@ -2666,6 +2666,22 @@ public class DataManager: ObservableObject {
         FirestoreService.shared.saveCommunity(communities[cIdx])
     }
 
+    public func toggleCommunityAdmin(communityId: UUID, playerId: UUID) {
+        guard let currentId = currentUser?.id,
+              let cIdx = communities.firstIndex(where: { $0.id == communityId }) else { return }
+        let canManageRoles = (currentUser?.isRoot == true) || (communities[cIdx].founderPlayerId == currentId)
+        guard canManageRoles else { return }
+        if communities[cIdx].founderPlayerId == playerId { return }
+
+        if communities[cIdx].adminPlayerIds.contains(playerId) {
+            communities[cIdx].adminPlayerIds.removeAll { $0 == playerId }
+        } else {
+            communities[cIdx].adminPlayerIds.append(playerId)
+        }
+        saveToDisk()
+        FirestoreService.shared.saveCommunity(communities[cIdx])
+    }
+
     private func incrementPromoCodeUsageIfNeeded(usedCode: String?, tournamentIndex tIdx: Int) {
         guard let trimmed = usedCode?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return }
         if let pIdx = tournaments[tIdx].promoCodes.firstIndex(where: { $0.code.caseInsensitiveCompare(trimmed) == .orderedSame }) {
@@ -3206,7 +3222,8 @@ public class DataManager: ObservableObject {
         if let method = method { tournaments[tIdx].teams[teamIdx].paymentMethod = method }
         if let reference = reference { tournaments[tIdx].teams[teamIdx].paymentReference = reference }
         if status == "paid" {
-            tournaments[tIdx].teams[teamIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].teams[teamIdx].amountDue, tournaments[tIdx].paymentConfig?.teamFee ?? 0)
+            let activeFee = tournaments[tIdx].paymentConfig?.currentTeamFee(for: tournaments[tIdx].date) ?? 0
+            tournaments[tIdx].teams[teamIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].teams[teamIdx].amountDue, activeFee)
             tournaments[tIdx].teams[teamIdx].paidAt = Date()
         } else if status == "waived" {
             tournaments[tIdx].teams[teamIdx].amountDue = 0
@@ -3238,7 +3255,8 @@ public class DataManager: ObservableObject {
         if let method = method { tournaments[tIdx].freeAgents[faIdx].paymentMethod = method }
         if let reference = reference { tournaments[tIdx].freeAgents[faIdx].paymentReference = reference }
         if status == "paid" {
-            tournaments[tIdx].freeAgents[faIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].freeAgents[faIdx].amountDue, tournaments[tIdx].paymentConfig?.freeAgentFee ?? 0)
+            let activeFee = tournaments[tIdx].paymentConfig?.currentFreeAgentFee(for: tournaments[tIdx].date) ?? 0
+            tournaments[tIdx].freeAgents[faIdx].amountPaid = amountPaid ?? max(tournaments[tIdx].freeAgents[faIdx].amountDue, activeFee)
             tournaments[tIdx].freeAgents[faIdx].paidAt = Date()
         } else if status == "waived" {
             tournaments[tIdx].freeAgents[faIdx].amountDue = 0

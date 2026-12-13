@@ -96,6 +96,13 @@ public struct TournamentSignUpSheet: View {
 
     private var baseEntryFee: Double {
         guard let cfg = tournament.paymentConfig, cfg.isPaid else { return 0 }
+        return registrationType == .freeAgent
+            ? cfg.currentFreeAgentFee(for: tournament.date)
+            : cfg.currentTeamFee(for: tournament.date)
+    }
+
+    private var regularEntryFee: Double {
+        guard let cfg = tournament.paymentConfig, cfg.isPaid else { return 0 }
         return registrationType == .freeAgent ? cfg.freeAgentFee : cfg.teamFee
     }
 
@@ -424,12 +431,20 @@ public struct TournamentSignUpSheet: View {
 
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack {
-                                    Text(registrationType == .freeAgent ? "Free Agent Entry Fee" : "Team Entry Fee")
-                                        .font(.subheadline.bold())
-                                        .foregroundColor(.white)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(registrationType == .freeAgent ? "Free Agent Entry Fee" : "Team Entry Fee")
+                                            .font(.subheadline.bold())
+                                            .foregroundColor(.white)
+                                        if cfg.isEarlyBirdActive(for: tournament.date),
+                                           let cutoff = cfg.effectiveEarlyBirdDeadline(for: tournament.date) {
+                                            Text("🐦 Early Bird until \(cutoff.formatted(date: .abbreviated, time: .shortened)) (Reg $\(Int(regularEntryFee)))")
+                                                .font(.caption2.bold())
+                                                .foregroundColor(.green)
+                                        }
+                                    }
                                     Spacer()
-                                    if promoDiscount > 0 {
-                                        Text("$\(String(format: "%.2f", baseEntryFee))")
+                                    if promoDiscount > 0 || (cfg.isEarlyBirdActive(for: tournament.date) && regularEntryFee > baseEntryFee) {
+                                        Text("$\(String(format: "%.2f", promoDiscount > 0 ? baseEntryFee : regularEntryFee))")
                                             .font(.caption)
                                             .strikethrough()
                                             .foregroundColor(.secondary)

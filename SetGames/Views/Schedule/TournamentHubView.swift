@@ -315,13 +315,17 @@ public struct TournamentCardView: View {
                             .foregroundColor(.purple)
                     }
 
-                    if let cfg = tournament.paymentConfig, cfg.isPaid, cfg.teamFee > 0 {
-                        Text("💵 $\(Int(cfg.teamFee))/team")
-                            .font(.system(size: 10, weight: .black))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.yellow.opacity(0.2)))
-                            .foregroundColor(.orange)
+                    if let cfg = tournament.paymentConfig, cfg.isPaid {
+                        let activeTeamFee = cfg.currentTeamFee(for: tournament.date)
+                        if activeTeamFee > 0 {
+                            let isEB = cfg.isEarlyBirdActive(for: tournament.date)
+                            Text(isEB ? "🐦 Early Bird $\(Int(activeTeamFee))" : "💵 $\(Int(activeTeamFee))/team")
+                                .font(.system(size: 10, weight: .black))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(isEB ? Color.green.opacity(0.2) : Color.yellow.opacity(0.2)))
+                                .foregroundColor(isEB ? .green : .orange)
+                        }
                     }
                     
                     Text("\(tournament.effectiveTeamFormat.icon) \(tournament.effectiveTeamFormat.displayName)")
