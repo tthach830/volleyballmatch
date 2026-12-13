@@ -25,7 +25,6 @@ public struct ConfirmedGamesView: View {
     public enum FullScreenSheet: Identifiable {
         case createGame
         case tournaments
-        case communities
         case createTournament
         case editTournament(Tournament)
         
@@ -33,7 +32,6 @@ public struct ConfirmedGamesView: View {
             switch self {
             case .createGame: return "createGame"
             case .tournaments: return "tournaments"
-            case .communities: return "communities"
             case .createTournament: return "createTournament"
             case .editTournament(let t): return "editTournament-\(t.id.uuidString)"
             }
@@ -289,22 +287,6 @@ public struct ConfirmedGamesView: View {
                                 .foregroundColor(.white)
                                 .clipShape(Capsule())
                             }
-                            
-                            Button {
-                                activeFullScreen = .communities
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Text("🌴")
-                                        .font(.system(size: 13))
-                                    Text("Communities")
-                                        .font(.system(size: 13, weight: .bold))
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.teal)
-                                .foregroundColor(.white)
-                                .clipShape(Capsule())
-                            }
                         }
                         .padding(.horizontal)
                     }
@@ -464,8 +446,6 @@ public struct ConfirmedGamesView: View {
                     CreateMatchSheet(dataManager: dataManager)
                 case .tournaments:
                     TournamentHubView(dataManager: dataManager)
-                case .communities:
-                    CommunityHubView(dataManager: dataManager)
                 case .createTournament:
                     CreateTournamentSheet(dataManager: dataManager)
                 case .editTournament(let tournament):

@@ -61,15 +61,17 @@ public struct CommunityHubView: View {
                     Button("Close") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showingCreateCommunity = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus.circle.fill")
-                            Text("New")
+                    if dataManager.currentUser?.isRoot == true {
+                        Button {
+                            showingCreateCommunity = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus.circle.fill")
+                                Text("New")
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundColor(.teal)
                         }
-                        .font(.subheadline.bold())
-                        .foregroundColor(.teal)
                     }
                 }
             }

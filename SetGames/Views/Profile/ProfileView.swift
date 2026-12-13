@@ -6,6 +6,7 @@ public struct ProfileView: View {
     @State private var showRatingGuide: Bool = false
     @State private var showEditProfileSheet: Bool = false
     @State private var showDeleteAccountAlert: Bool = false
+    @State private var showCommunitiesSheet: Bool = false
     
     public init(dataManager: DataManager) {
         self.dataManager = dataManager
@@ -119,21 +120,39 @@ public struct ProfileView: View {
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal)
                             
-                            Button {
-                                showEditProfileSheet = true
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "pencil.line")
-                                    Text("Edit Profile")
+                            HStack(spacing: 10) {
+                                Button {
+                                    showEditProfileSheet = true
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "pencil.line")
+                                        Text("Edit Profile")
+                                    }
+                                    .font(.system(size: 13, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 7)
+                                    .background(Color.orange.opacity(0.12))
+                                    .foregroundColor(.orange)
+                                    .clipShape(Capsule())
                                 }
-                                .font(.system(size: 13, weight: .bold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 7)
-                                .background(Color.orange.opacity(0.12))
-                                .foregroundColor(.orange)
-                                .clipShape(Capsule())
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    showCommunitiesSheet = true
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text("🌴")
+                                        Text("Communities")
+                                    }
+                                    .font(.system(size: 13, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 7)
+                                    .background(Color.teal.opacity(0.15))
+                                    .foregroundColor(.teal)
+                                    .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                             .padding(.top, 2)
                         }
                         .padding(20)
@@ -367,6 +386,9 @@ public struct ProfileView: View {
             }
             .sheet(isPresented: $showUserSwitcher) {
                 UserSwitcherView(dataManager: dataManager)
+            }
+            .fullScreenCover(isPresented: $showCommunitiesSheet) {
+                CommunityHubView(dataManager: dataManager)
             }
             .alert("Delete Profile?", isPresented: $showDeleteAccountAlert) {
                 Button("Cancel", role: .cancel) {}

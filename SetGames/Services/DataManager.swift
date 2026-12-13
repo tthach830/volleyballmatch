@@ -2583,7 +2583,8 @@ public class DataManager: ObservableObject {
         description: String = "",
         homeBeach: String = "Harbor Beach",
         icon: String = "🌴"
-    ) -> Community {
+    ) -> Community? {
+        guard currentUser?.isRoot == true else { return nil }
         let founderId = currentUser?.id
         let newComm = Community(
             id: UUID(),

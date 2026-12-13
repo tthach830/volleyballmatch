@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.3";
+} from "./firebase-config.js?v=19.4";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -16404,6 +16404,10 @@ window.closeCommunitiesModal = function() {
 };
 
 window.renderCommunitiesList = function() {
+  const newBtn = document.getElementById("btn-new-community");
+  if (newBtn) {
+    newBtn.style.display = isRootUser(state.currentUser) ? "inline-flex" : "none";
+  }
   const container = document.getElementById("communities-list-body");
   if (!container) return;
   const list = [...(state.communities || [])].sort((a, b) => {
@@ -16570,8 +16574,12 @@ window.renderCommunityDetail = function() {
 
 window.openCreateCommunityModal = function() {
   if (!state.currentUser) {
-    showToast("Please log in first to create a community!");
+    showToast("Please log in first!");
     window.showAuthModal();
+    return;
+  }
+  if (!isRootUser(state.currentUser)) {
+    showToast("Only RunWild can create new communities.");
     return;
   }
   document.getElementById("new-comm-name").value = "";
@@ -16587,7 +16595,10 @@ window.closeCreateCommunityModal = function() {
 
 window.submitCreateCommunity = function(e) {
   if (e && e.preventDefault) e.preventDefault();
-  if (!state.currentUser) return;
+  if (!isRootUser(state.currentUser)) {
+    showToast("Only RunWild can create new communities.");
+    return;
+  }
   const name = (document.getElementById("new-comm-name")?.value || "").trim();
   if (!name) return;
   const icon = document.getElementById("new-comm-icon")?.value || "🌴";

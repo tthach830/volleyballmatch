@@ -82,7 +82,6 @@
       <div style="display: flex; gap: 8px; margin: 8px 16px 12px; flex-wrap: wrap;">
         <button type="button" class="btn-ios-teal" onclick="window.openCreateMatchModal()" title="Host a new game"><span style="font-size:16px; font-weight:900; line-height:1;">+</span> New Game</button>
         <button type="button" class="btn-ios-teal" id="btn-tournaments" onclick="window.openTournamentsModal()" title="Beach Tournaments" style="background: #ea580c;"><span style="font-size:14px;">🏆</span> Tournaments</button>
-        <button type="button" class="btn-ios-teal" id="btn-communities" onclick="window.openCommunitiesModal()" title="Beach Volleyball Communities" style="background: #0d9488;"><span style="font-size:14px;">🌴</span> Communities</button>
       </div>
 
       <!-- Dark Segmented Capsule: 🗺️ All Upcoming | 🤝 My Games | 📜 Past Games -->
@@ -264,9 +263,12 @@
           "Ready for some fun beach doubles on the sand!"
         </div>
 
-        <div style="margin-top: 18px;">
+        <div style="margin-top: 18px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;">
           <button type="button" class="btn btn-outline" style="border-radius: 20px; padding: 6px 18px; font-size: 13px; font-weight: 700; color: var(--accent); border-color: var(--accent);" onclick="window.openEditProfileModal()">
             ✏️ Edit Profile
+          </button>
+          <button type="button" class="btn btn-outline" id="btn-communities" style="border-radius: 20px; padding: 6px 18px; font-size: 13px; font-weight: 700; color: #0d9488; border-color: #0d9488;" onclick="window.openCommunitiesModal()">
+            🌴 Communities
           </button>
         </div>
       </div>
@@ -1948,7 +1950,7 @@
             <h2 style="font-size: 20px; font-weight: 900; margin: 2px 0 0;">🌴 Communities</h2>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
-            <button type="button" class="btn btn-primary" onclick="window.openCreateCommunityModal()" style="padding: 6px 12px; font-size: 12px; font-weight: 800; border-radius: 8px; background: #0d9488; border: none; cursor: pointer;">+ New</button>
+            <button type="button" id="btn-new-community" class="btn btn-primary" onclick="window.openCreateCommunityModal()" style="display: none; padding: 6px 12px; font-size: 12px; font-weight: 800; border-radius: 8px; background: #0d9488; border: none; cursor: pointer;">+ New</button>
             <button type="button" class="modal-close" onclick="window.closeCommunitiesModal()">&times;</button>
           </div>
         </div>
@@ -2080,6 +2082,6 @@
     </nav>
   </div>
 
-  <script type="module" src="app.js?v=19.3"></script>
+  <script type="module" src="app.js?v=19.4"></script>
 </body>
 </html>
