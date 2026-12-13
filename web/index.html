@@ -103,7 +103,10 @@
       <div class="ios-view-header">
         <div>
           <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-            <h1 class="ios-large-title" style="margin-bottom: 0;">Beach Ladders</h1>
+            <select id="ladder-community-select" onchange="window.setLadderCommunity(this.value)" aria-label="Select Community Ladder" class="ios-large-title" style="margin-bottom: 0; background: transparent; border: none; color: inherit; font-weight: 800; font-size: 24px; padding: 0 4px 0 0; cursor: pointer; max-width: 100%; text-overflow: ellipsis;">
+              <option value="A1B2C3D4-E5F6-47A8-9B0C-1D2E3F4A5B6C">🌴 No Attitude Beach Volleyball</option>
+              <option value="all">🌐 All Communities</option>
+            </select>
             <!-- Month, Year Checkboxes -->
             <div class="ladder-timeframe-checkboxes" style="display: flex; align-items: center; gap: 12px; margin-top: 4px;">
               <label class="ladder-checkbox-label" style="display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; cursor: pointer; color: var(--text-main, #ffffff); user-select: none;">
@@ -2082,6 +2085,6 @@
     </nav>
   </div>
 
-  <script type="module" src="app.js?v=19.4"></script>
+  <script type="module" src="app.js?v=19.5"></script>
 </body>
 </html>

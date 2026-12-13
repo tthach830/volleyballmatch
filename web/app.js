@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.4";
+} from "./firebase-config.js?v=19.5";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -1643,7 +1643,7 @@ export function isPlayerInList(list, playerId) {
 }
 window.isPlayerInList = isPlayerInList;
 
-export function getPlayerConnections(player, timeframe = "allTime") {
+export function getPlayerConnections(player, timeframe = "allTime", communityId = null) {
   if (!player) return { partners: new Set(), opponents: new Set(), partnersCount: 0, opponentsCount: 0, total: 0 };
   const partners = new Set();
   const opponents = new Set();
@@ -1661,12 +1661,13 @@ export function getPlayerConnections(player, timeframe = "allTime") {
     return false;
   };
 
+  const isCommunityFiltered = Boolean(communityId && communityId !== "all");
   const isTimeframeFiltered = timeframe === "month" || timeframe === "year";
   const cutoffDays = timeframe === "month" ? 30 : 365;
   const cutoffTime = Date.now() - cutoffDays * 24 * 60 * 60 * 1000;
 
-  // 1. Include explicit stored IDs ONLY if all-time
-  if (!isTimeframeFiltered) {
+  // 1. Include explicit stored IDs ONLY if all-time and not community-filtered
+  if (!isTimeframeFiltered && !isCommunityFiltered) {
     if (Array.isArray(player.uniquePartnerIds)) {
       player.uniquePartnerIds.forEach(id => {
         if (id && !isMe(id)) partners.add(String(id));
@@ -1682,6 +1683,7 @@ export function getPlayerConnections(player, timeframe = "allTime") {
   // 2. Scan completed games and sub-matches in state.games (only completed / played matches)
   if (Array.isArray(state.games)) {
     for (const g of state.games) {
+      if (isCommunityFiltered && !(g.communityId && isSamePlayer(g.communityId, communityId))) continue;
       if (isTimeframeFiltered) {
         const gTime = parseGameDate(g.scheduledDate).getTime();
         if (gTime < cutoffTime) continue;
@@ -1719,6 +1721,7 @@ export function getPlayerConnections(player, timeframe = "allTime") {
   // 3. Scan completed matches in state.tournaments
   if (Array.isArray(state.tournaments)) {
     for (const t of state.tournaments) {
+      if (isCommunityFiltered && !(t.communityId && isSamePlayer(t.communityId, communityId))) continue;
       if (isTimeframeFiltered) {
         const tTime = parseGameDate(t.date || t.scheduledDate).getTime();
         if (tTime < cutoffTime) continue;
@@ -3924,6 +3927,7 @@ class AppState {
     this.pickupQueue = [];
     this.selectedLadderTier = "All";
     this.selectedLadderTimeframe = "allTime";
+    this.selectedLadderCommunityId = NO_ATTITUDE_COMMUNITY_ID;
     this.collapsedMatches = {};
     this.collapsedPools = {};
     this.isDemoModeEnabled = localStorage.getItem("setgames_demo_mode") === "true";
@@ -5866,10 +5870,20 @@ export function deduplicatePlayers(players) {
   return Array.from(grouped.values());
 }
 
+function getSelectedLadderCommunityName() {
+  const commId = state.selectedLadderCommunityId;
+  if (!commId || commId === "all") return "All Communities";
+  const comm = (state.communities || []).find(c => isSamePlayer(c.id, commId));
+  if (comm) return comm.name;
+  return String(commId).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID ? "No Attitude Beach Volleyball" : "Community";
+}
+
 function renderLadder() {
   const container = document.getElementById("ladder-list");
   if (!container) return;
 
+  const commId = state.selectedLadderCommunityId;
+  const isCommunityFiltered = Boolean(commId && commId !== "all");
   const tier = state.selectedLadderTier;
   const deduped = deduplicatePlayers(state.players);
   let filtered = deduped.filter(p => !p.isStatsHidden);
@@ -5882,21 +5896,26 @@ function renderLadder() {
   const cutoffDays = tf === "month" ? 30 : 365;
   const cutoffTime = Date.now() - cutoffDays * 24 * 60 * 60 * 1000;
 
-  const timeframeGames = isTimeframeFiltered 
+  let timeframeGames = isTimeframeFiltered 
     ? (state.games || []).filter(g => parseGameDate(g.scheduledDate).getTime() >= cutoffTime)
     : (state.games || []);
 
-  const timeframeTournaments = isTimeframeFiltered
+  let timeframeTournaments = isTimeframeFiltered
     ? (state.tournaments || []).filter(t => parseGameDate(t.date || t.scheduledDate).getTime() >= cutoffTime)
     : (state.tournaments || []);
 
+  if (isCommunityFiltered) {
+    timeframeGames = timeframeGames.filter(g => g.communityId && isSamePlayer(g.communityId, commId));
+    timeframeTournaments = timeframeTournaments.filter(t => t.communityId && isSamePlayer(t.communityId, commId));
+  }
+
   let playerList = filtered.map(p => {
-    if (!isTimeframeFiltered) {
+    if (!isTimeframeFiltered && !isCommunityFiltered) {
       return { ...p, periodPlayed: (p.wins + p.losses) > 0 };
     }
     let pWins = 0;
     let pLosses = 0;
-    let pElo = p.eloRating || 1500;
+    let pElo = isCommunityFiltered ? 1500 : (p.eloRating || 1500);
     let matchesCount = 0;
 
     for (const g of timeframeGames) {
@@ -5962,6 +5981,10 @@ function renderLadder() {
     };
   });
 
+  if (isCommunityFiltered) {
+    playerList = playerList.filter(p => p.periodPlayed);
+  }
+
   playerList.sort((a, b) => {
     if (isTimeframeFiltered) {
       const playedA = a.periodPlayed ? 1 : 0;
@@ -5978,11 +6001,19 @@ function renderLadder() {
   });
 
   if (playerList.length === 0) {
-    container.innerHTML = `
-      <div style="text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 13px;">
-        No public player rankings available in this tier.
-      </div>
-    `;
+    container.innerHTML = isCommunityFiltered
+      ? `
+        <div style="text-align: center; padding: 36px 16px; color: var(--text-muted); font-size: 13px;">
+          <div style="font-size: 32px; margin-bottom: 8px;">🏐</div>
+          <div style="font-weight: 700; color: var(--text-main, #f1f5f9); margin-bottom: 4px;">No ladder rankings for ${getSelectedLadderCommunityName()} yet.</div>
+          <div>Play a community tournament or switch the dropdown above to All Communities.</div>
+        </div>
+      `
+      : `
+        <div style="text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 13px;">
+          No public player rankings available in this tier.
+        </div>
+      `;
     return;
   }
 
@@ -6013,12 +6044,17 @@ function renderPopularKids() {
   const container = document.getElementById("popular-list");
   if (!container) return;
 
+  const commId = state.selectedLadderCommunityId;
+  const isCommunityFiltered = Boolean(commId && commId !== "all");
   const tf = state.selectedLadderTimeframe || "allTime";
   const deduped = deduplicatePlayers(state.players);
-  const visiblePlayers = deduped.filter(p => !p.isStatsHidden);
+  let visiblePlayers = deduped.filter(p => !p.isStatsHidden);
+  if (isCommunityFiltered) {
+    visiblePlayers = visiblePlayers.filter(p => getPlayerConnections(p, tf, commId).total > 0);
+  }
   const sorted = [...visiblePlayers].sort((a, b) => {
-    const connA = getPlayerConnections(a, tf).total;
-    const connB = getPlayerConnections(b, tf).total;
+    const connA = getPlayerConnections(a, tf, commId).total;
+    const connB = getPlayerConnections(b, tf, commId).total;
     if (connB !== connA) return connB - connA;
     const matchesA = (a.wins || 0) + (a.losses || 0);
     const matchesB = (b.wins || 0) + (b.losses || 0);
@@ -6026,17 +6062,25 @@ function renderPopularKids() {
   });
 
   if (sorted.length === 0) {
-    container.innerHTML = `
-      <div style="text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 13px;">
-        No public player network rankings available yet.
-      </div>
-    `;
+    container.innerHTML = isCommunityFiltered
+      ? `
+        <div style="text-align: center; padding: 36px 16px; color: var(--text-muted); font-size: 13px;">
+          <div style="font-size: 32px; margin-bottom: 8px;">👑</div>
+          <div style="font-weight: 700; color: var(--text-main, #f1f5f9); margin-bottom: 4px;">No ladder rankings for ${getSelectedLadderCommunityName()} yet.</div>
+          <div>Play a community tournament or switch the dropdown above to All Communities.</div>
+        </div>
+      `
+      : `
+        <div style="text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 13px;">
+          No public player network rankings available yet.
+        </div>
+      `;
     return;
   }
 
   container.innerHTML = sorted.map((player, idx) => {
     const rank = idx + 1;
-    const net = getPlayerConnections(player, tf);
+    const net = getPlayerConnections(player, tf, commId);
     const connections = net.total;
     const isCurrent = player.id === state.currentUser?.id;
     const badgeTitle = getPopularKidsTitle(connections);
@@ -6061,6 +6105,28 @@ function renderPopularKids() {
     `;
   }).join("");
 }
+
+window.syncLadderCommunityDropdown = function() {
+  const sel = document.getElementById("ladder-community-select");
+  if (!sel) return;
+  const list = [...(state.communities || [])].sort((a, b) => {
+    if (String(a.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID) return -1;
+    if (String(b.id).toUpperCase() === NO_ATTITUDE_COMMUNITY_ID) return 1;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+  sel.innerHTML = list.map(c => `<option value="${c.id}">${c.icon || "🌴"} ${c.name}</option>`).join("")
+    + `<option value="all">🌐 All Communities</option>`;
+  const current = state.selectedLadderCommunityId || NO_ATTITUDE_COMMUNITY_ID;
+  const matched = list.find(c => isSamePlayer(c.id, current));
+  sel.value = current === "all" ? "all" : (matched ? matched.id : "all");
+};
+
+window.setLadderCommunity = function(val) {
+  state.selectedLadderCommunityId = val || "all";
+  syncLadderTimeframeUI();
+  renderLadder();
+  renderPopularKids();
+};
 
 export function syncLadderTimeframeUI() {
   const monthBox = document.getElementById("ladder-filter-month");
@@ -6709,6 +6775,7 @@ export function switchTab(tabId) {
   try {
     if (normalizedId === "matches") renderMatches();
     if (normalizedId === "ladders") {
+      window.syncLadderCommunityDropdown();
       syncLadderTimeframeUI();
       renderLadder();
       renderPopularKids();
@@ -16132,6 +16199,7 @@ function initApp() {
   setupBottomNav();
 
   // 2. Safely render each component so an issue in one cannot block others
+  try { window.syncLadderCommunityDropdown(); } catch (e) {}
   try { syncLadderTimeframeUI(); } catch (e) {}
   try { renderHeader(); } catch (e) { console.error("renderHeader error:", e); }
   try { renderLadder(); } catch (e) { console.error("renderLadder error:", e); }
@@ -16317,6 +16385,9 @@ function initApp() {
       state.communities = remoteCommunities;
       state.ensureDefaultCommunitiesExist(false);
       state.saveLocal();
+      window.syncLadderCommunityDropdown();
+      renderLadder();
+      renderPopularKids();
       if (document.getElementById("communities-modal")?.classList.contains("active")) {
         window.renderCommunitiesList();
       }
@@ -16626,6 +16697,7 @@ window.submitCreateCommunity = function(e) {
   state.saveLocal();
   saveCommunityToFirestore(newComm);
   window.closeCreateCommunityModal();
+  window.syncLadderCommunityDropdown();
   window.renderCommunitiesList();
   showToast(`${icon} Created ${name}!`);
 };

@@ -4,7 +4,32 @@ public struct LaddersView: View {
     @ObservedObject var dataManager: DataManager
     @State private var selectedTab: LadderTab = .popularKids
     @State private var selectedTimeframe: StatsManager.LadderTimeframe = .allTime
+    @State private var selectedCommunityId: UUID? = Community.noAttitudeId
     @State private var showAuthSheet: Bool = false
+
+    private var sortedCommunities: [Community] {
+        dataManager.communities.sorted { lhs, rhs in
+            if lhs.id == Community.noAttitudeId { return true }
+            if rhs.id == Community.noAttitudeId { return false }
+            return lhs.name < rhs.name
+        }
+    }
+
+    private var selectedCommunityDisplayName: String {
+        guard let cid = selectedCommunityId else { return "All Communities" }
+        if let comm = dataManager.communities.first(where: { $0.id == cid }) {
+            return comm.name
+        }
+        return cid == Community.noAttitudeId ? "No Attitude Beach Volleyball" : "Community"
+    }
+
+    private var selectedCommunityHeaderLabel: String {
+        guard let cid = selectedCommunityId else { return "🌐 All Communities" }
+        if let comm = dataManager.communities.first(where: { $0.id == cid }) {
+            return "\(comm.icon) \(comm.name)"
+        }
+        return cid == Community.noAttitudeId ? "🌴 No Attitude Beach Volleyball" : "🌴 Community"
+    }
     
     public enum LadderTab: String, CaseIterable {
         case topPlayers = "🏆 Top Players"
@@ -22,9 +47,44 @@ public struct LaddersView: View {
                     // Header row: Beach Ladders + Month / Year checkboxes
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .center, spacing: 12) {
-                            Text("Beach Ladders")
-                                .font(.system(size: 26, weight: .bold))
-                                .foregroundColor(.primary)
+                            Menu {
+                                Button {
+                                    selectedCommunityId = nil
+                                } label: {
+                                    HStack {
+                                        Text("🌐 All Communities")
+                                        if selectedCommunityId == nil {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+
+                                Divider()
+
+                                ForEach(sortedCommunities) { comm in
+                                    Button {
+                                        selectedCommunityId = comm.id
+                                    } label: {
+                                        HStack {
+                                            Text("\(comm.icon) \(comm.name)")
+                                            if selectedCommunityId == comm.id {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(selectedCommunityHeaderLabel)
+                                        .font(.system(size: 20, weight: .bold))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(.orange)
+                                }
+                            }
                             
                             Spacer()
                             
@@ -83,15 +143,25 @@ public struct LaddersView: View {
                     .padding(.horizontal)
                     
                     if selectedTab == .topPlayers {
-                        TopPlayersLadderView(dataManager: dataManager, timeframe: selectedTimeframe)
+                        TopPlayersLadderView(
+                            dataManager: dataManager,
+                            timeframe: selectedTimeframe,
+                            communityId: selectedCommunityId,
+                            communityName: selectedCommunityDisplayName
+                        )
                     } else {
-                        PopularKidsLadderView(dataManager: dataManager, timeframe: selectedTimeframe)
+                        PopularKidsLadderView(
+                            dataManager: dataManager,
+                            timeframe: selectedTimeframe,
+                            communityId: selectedCommunityId,
+                            communityName: selectedCommunityDisplayName
+                        )
                     }
                 }
                 .padding(.bottom, 30)
             }
             .background(Color(UIColor.systemGroupedBackground))
-            .navigationTitle("Beach Ladders")
+            .navigationTitle("Ladders")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if dataManager.currentUser == nil {

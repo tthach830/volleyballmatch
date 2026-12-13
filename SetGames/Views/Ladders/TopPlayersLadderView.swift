@@ -3,11 +3,20 @@ import SwiftUI
 public struct TopPlayersLadderView: View {
     @ObservedObject var dataManager: DataManager
     var timeframe: StatsManager.LadderTimeframe = .allTime
+    var communityId: UUID? = nil
+    var communityName: String? = nil
     @State private var selectedTierFilter: RatingTier? = nil
     
-    public init(dataManager: DataManager, timeframe: StatsManager.LadderTimeframe = .allTime) {
+    public init(
+        dataManager: DataManager,
+        timeframe: StatsManager.LadderTimeframe = .allTime,
+        communityId: UUID? = nil,
+        communityName: String? = nil
+    ) {
         self.dataManager = dataManager
         self.timeframe = timeframe
+        self.communityId = communityId
+        self.communityName = communityName
     }
     
     public var body: some View {
@@ -54,13 +63,26 @@ public struct TopPlayersLadderView: View {
                 games: dataManager.games,
                 tournaments: dataManager.tournaments,
                 filterTier: selectedTierFilter,
-                timeframe: timeframe
+                timeframe: timeframe,
+                communityId: communityId
             )
             
             if rankedPlayers.isEmpty {
                 VStack(spacing: 8) {
-                    Text("No players in this rating tier yet.")
-                        .foregroundColor(.secondary)
+                    if communityId != nil {
+                        Text("🏐")
+                            .font(.system(size: 38))
+                        Text("No ladder rankings for \(communityName ?? "this community") yet.")
+                            .font(.subheadline.bold())
+                            .multilineTextAlignment(.center)
+                        Text("Play a community tournament or switch the dropdown above to All Communities.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Text("No players in this rating tier yet.")
+                            .foregroundColor(.secondary)
+                    }
                 }
                 .padding(40)
             } else {

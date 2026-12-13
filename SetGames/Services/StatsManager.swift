@@ -81,7 +81,8 @@ public class StatsManager {
         games: [SetGame] = [],
         tournaments: [Tournament] = [],
         filterTier: RatingTier? = nil,
-        timeframe: LadderTimeframe = .allTime
+        timeframe: LadderTimeframe = .allTime,
+        communityId: UUID? = nil
     ) -> [Player] {
         let deduped = deduplicatePlayers(players)
         var filtered = deduped.filter { !$0.isStatsHidden }
@@ -89,7 +90,8 @@ public class StatsManager {
             filtered = filtered.filter { $0.rating == tier }
         }
         
-        if timeframe == .allTime || (games.isEmpty && tournaments.isEmpty) {
+        let isCommunityFiltered = (communityId != nil)
+        if !isCommunityFiltered && (timeframe == .allTime || (games.isEmpty && tournaments.isEmpty)) {
             return filtered.sorted { p1, p2 in
                 if p1.eloRating != p2.eloRating {
                     return p1.eloRating > p2.eloRating
@@ -101,12 +103,20 @@ public class StatsManager {
             }
         }
         
-        let filteredGames = filterGamesByTimeframe(games, timeframe: timeframe)
-        let filteredTournaments = filterTournamentsByTimeframe(tournaments, timeframe: timeframe)
+        let filteredGames: [SetGame]
+        let filteredTournaments: [Tournament]
+        if let cid = communityId {
+            filteredGames = []
+            let commTournaments = tournaments.filter { $0.communityId == cid }
+            filteredTournaments = timeframe == .allTime ? commTournaments : filterTournamentsByTimeframe(commTournaments, timeframe: timeframe)
+        } else {
+            filteredGames = filterGamesByTimeframe(games, timeframe: timeframe)
+            filteredTournaments = filterTournamentsByTimeframe(tournaments, timeframe: timeframe)
+        }
         
-        var periodStats: [UUID: (wins: Int, losses: Int, elo: Int, matchesCount: Int)] = [:]
+        var periodStats: [UUID: (wins: Int, losses: Int, elo: Int, matchesCount: Int, recentForm: [Bool])] = [:]
         for p in filtered {
-            periodStats[p.id] = (0, 0, p.eloRating, 0)
+            periodStats[p.id] = (0, 0, isCommunityFiltered ? 1500 : p.eloRating, 0, [])
         }
         
         for g in filteredGames {
@@ -122,16 +132,20 @@ public class StatsManager {
                 
                 for pid in t1 {
                     if var st = periodStats[pid] {
-                        if winningTeam == 1 { st.wins += 1; st.elo += 24 }
+                        let won = (winningTeam == 1)
+                        if won { st.wins += 1; st.elo += 24 }
                         else { st.losses += 1; st.elo = max(800, st.elo - 20) }
+                        st.recentForm.append(won)
                         st.matchesCount += 1
                         periodStats[pid] = st
                     }
                 }
                 for pid in t2 {
                     if var st = periodStats[pid] {
-                        if winningTeam == 2 { st.wins += 1; st.elo += 24 }
+                        let won = (winningTeam == 2)
+                        if won { st.wins += 1; st.elo += 24 }
                         else { st.losses += 1; st.elo = max(800, st.elo - 20) }
+                        st.recentForm.append(won)
                         st.matchesCount += 1
                         periodStats[pid] = st
                     }
@@ -155,6 +169,7 @@ public class StatsManager {
                     if var st = periodStats[pid] {
                         if isTeam1Winner { st.wins += 1; st.elo += 24 }
                         else { st.losses += 1; st.elo = max(800, st.elo - 20) }
+                        st.recentForm.append(isTeam1Winner)
                         st.matchesCount += 1
                         periodStats[pid] = st
                     }
@@ -163,6 +178,7 @@ public class StatsManager {
                     if var st = periodStats[pid] {
                         if !isTeam1Winner { st.wins += 1; st.elo += 24 }
                         else { st.losses += 1; st.elo = max(800, st.elo - 20) }
+                        st.recentForm.append(!isTeam1Winner)
                         st.matchesCount += 1
                         periodStats[pid] = st
                     }
@@ -172,11 +188,18 @@ public class StatsManager {
         
         var periodPlayers: [Player] = []
         for p in filtered {
+            let st = periodStats[p.id]
+            if isCommunityFiltered && (st?.matchesCount ?? 0) == 0 {
+                continue
+            }
             var clone = p
-            if let st = periodStats[p.id] {
+            if let st = st {
                 clone.wins = st.wins
                 clone.losses = st.losses
                 clone.eloRating = st.elo
+                if isCommunityFiltered {
+                    clone.recentForm = st.recentForm
+                }
             }
             periodPlayers.append(clone)
         }
@@ -260,14 +283,32 @@ public class StatsManager {
         from players: [Player],
         games: [SetGame] = [],
         tournaments: [Tournament] = [],
-        timeframe: LadderTimeframe = .allTime
+        timeframe: LadderTimeframe = .allTime,
+        communityId: UUID? = nil
     ) -> [Player] {
+        let isCommunityFiltered = (communityId != nil)
         let isTimeframeFiltered = timeframe != .allTime
-        let filteredGames = isTimeframeFiltered ? filterGamesByTimeframe(games, timeframe: timeframe) : games
-        let filteredTournaments = isTimeframeFiltered ? filterTournamentsByTimeframe(tournaments, timeframe: timeframe) : tournaments
-        let connectedPlayers = recalculateConnections(players: players, games: filteredGames, tournaments: filteredTournaments, reset: isTimeframeFiltered)
+        let filteredGames: [SetGame]
+        let filteredTournaments: [Tournament]
+        if let cid = communityId {
+            filteredGames = []
+            let commTournaments = tournaments.filter { $0.communityId == cid }
+            filteredTournaments = isTimeframeFiltered ? filterTournamentsByTimeframe(commTournaments, timeframe: timeframe) : commTournaments
+        } else {
+            filteredGames = isTimeframeFiltered ? filterGamesByTimeframe(games, timeframe: timeframe) : games
+            filteredTournaments = isTimeframeFiltered ? filterTournamentsByTimeframe(tournaments, timeframe: timeframe) : tournaments
+        }
+        let connectedPlayers = recalculateConnections(
+            players: players,
+            games: filteredGames,
+            tournaments: filteredTournaments,
+            reset: isTimeframeFiltered || isCommunityFiltered
+        )
         let deduped = deduplicatePlayers(connectedPlayers)
-        let visiblePlayers = deduped.filter { !$0.isStatsHidden }
+        var visiblePlayers = deduped.filter { !$0.isStatsHidden }
+        if isCommunityFiltered {
+            visiblePlayers = visiblePlayers.filter { $0.uniqueConnectionsCount > 0 }
+        }
         return visiblePlayers.sorted { p1, p2 in
             let c1 = p1.uniqueConnectionsCount
             let c2 = p2.uniqueConnectionsCount
