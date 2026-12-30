@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.8";
+} from "./firebase-config.js?v=19.9";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -3442,15 +3442,41 @@ export function updateVolleyballOverallPill(days) {
   }
 }
 
-window.toggleCurrentWeatherTinyLayout = function() {
+function getCurrentWeatherLayout() {
   try {
-    const next = localStorage.getItem("vb_current_weather_tiny") !== "true";
-    localStorage.setItem("vb_current_weather_tiny", next ? "true" : "false");
+    const saved = localStorage.getItem("vb_current_weather_layout");
+    if (saved === "full" || saved === "tiny" || saved === "square") return saved;
+    if (localStorage.getItem("vb_current_weather_tiny") === "true") return "tiny";
+  } catch (_) {}
+  return "full";
+}
+
+window.setCurrentWeatherLayout = function(mode) {
+  const valid = (mode === "tiny" || mode === "square") ? mode : "full";
+  try {
+    localStorage.setItem("vb_current_weather_layout", valid);
+    localStorage.setItem("vb_current_weather_tiny", valid === "tiny" ? "true" : "false");
   } catch (_) {}
   if (window.currentVolleyballWeeklyData?.currentWeather) {
     renderVolleyballCurrentWeatherCard(window.currentVolleyballWeeklyData.currentWeather);
   }
 };
+
+window.toggleCurrentWeatherTinyLayout = function() {
+  window.setCurrentWeatherLayout(getCurrentWeatherLayout() === "tiny" ? "full" : "tiny");
+};
+
+function renderCurrentWeatherLayoutPills(activeMode) {
+  const modes = [
+    { id: "full", label: "Full" },
+    { id: "tiny", label: "Tiny" },
+    { id: "square", label: "Square" }
+  ];
+  return modes.map(m => {
+    const isActive = m.id === activeMode;
+    return `<button type="button" onclick="window.setCurrentWeatherLayout('${m.id}')" style="padding: 3px 8px; font-size: 10px; font-weight: 800; color: ${isActive ? '#0f172a' : '#cbd5e1'}; background: ${isActive ? '#e2e8f0' : 'rgba(255,255,255,0.08)'}; border: 1px solid ${isActive ? '#e2e8f0' : 'rgba(255,255,255,0.14)'}; border-radius: 999px; cursor: pointer;">${m.label}</button>`;
+  }).join("");
+}
 
 export function renderVolleyballCurrentWeatherCard(current, criteria = window.volleyballCriteria) {
   const container = document.getElementById("vb-current-weather-card");
@@ -3460,12 +3486,9 @@ export function renderVolleyballCurrentWeatherCard(current, criteria = window.vo
     return;
   }
 
-  let isTiny = false;
-  try {
-    isTiny = localStorage.getItem("vb_current_weather_tiny") === "true";
-  } catch (_) {}
+  const layoutMode = getCurrentWeatherLayout();
 
-  if (isTiny) {
+  if (layoutMode === "tiny") {
     container.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 14px; background: linear-gradient(135deg, #1c2436 0%, #141926 100%); border: 1px solid rgba(255,255,255,0.12);">
         <div style="display: flex; align-items: center; gap: 16px; font-size: 19px; font-weight: 900; color: #ffffff; line-height: 1; white-space: nowrap;">
@@ -3473,7 +3496,27 @@ export function renderVolleyballCurrentWeatherCard(current, criteria = window.vo
           <span style="width: 1px; height: 18px; background: rgba(255,255,255,0.16); display: inline-block;"></span>
           <span>💨 ${current.windMph} mph</span>
         </div>
-        <button type="button" onclick="window.toggleCurrentWeatherTinyLayout()" style="padding: 4px 9px; font-size: 10.5px; font-weight: 800; color: #cbd5e1; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; cursor: pointer;">Full</button>
+        <div style="display: flex; align-items: center; gap: 4px;">
+          ${renderCurrentWeatherLayoutPills("tiny")}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (layoutMode === "square") {
+    container.innerHTML = `
+      <div style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px 18px; border-radius: 16px; background: linear-gradient(135deg, #1c2436 0%, #141926 100%); border: 1px solid rgba(255,255,255,0.12);">
+        <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; margin-bottom: 6px;">
+          ${renderCurrentWeatherLayoutPills("square")}
+        </div>
+        <div style="display: flex; align-items: center; justify-content: center; gap: 16px; white-space: nowrap;">
+          <span style="font-size: 56px; line-height: 1;">${current.conditionEmoji}</span>
+          <div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
+            <span style="font-size: 48px; font-weight: 900; color: #ffffff; line-height: 0.95; letter-spacing: -1px;">${current.tempF}°F</span>
+            <span style="font-size: 18px; font-weight: 500; color: rgba(255,255,255,0.92); letter-spacing: 0.5px; margin-top: 4px;">${current.windMph} MPH</span>
+          </div>
+        </div>
       </div>
     `;
     return;
@@ -3510,12 +3553,14 @@ export function renderVolleyballCurrentWeatherCard(current, criteria = window.vo
           </div>
           <div style="font-size: 10px; color: rgba(255,255,255,0.55); margin-top: 2px;">${current.observedAtLabel}</div>
         </div>
-        <div style="display: flex; align-items: center; gap: 6px;">
+        <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end;">
           <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; color: ${badgeColor}; background: ${badgeBg}; padding: 4px 10px; border-radius: 999px; white-space: nowrap;">
             <span style="width: 6px; height: 6px; border-radius: 50%; background: ${badgeColor}; display: inline-block;"></span>
             ${badgeLabel}
           </span>
-          <button type="button" onclick="window.toggleCurrentWeatherTinyLayout()" style="padding: 4px 8px; font-size: 10px; font-weight: 800; color: #cbd5e1; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; cursor: pointer;">Tiny</button>
+          <div style="display: inline-flex; align-items: center; gap: 3px;">
+            ${renderCurrentWeatherLayoutPills("full")}
+          </div>
         </div>
       </div>
 
@@ -3652,13 +3697,13 @@ window.updateEmbedCodePreview = function() {
   const iframePreview = document.getElementById("embed-live-iframe");
   if (iframePreview) {
     iframePreview.src = `widget.html?${queryParams.toString()}`;
-    iframePreview.style.height = view === "tiny" ? "84px" : (view === "compact" ? "320px" : "380px");
+    iframePreview.style.height = view === "square" ? "156px" : (view === "tiny" ? "84px" : (view === "compact" ? "320px" : "380px"));
   }
 
   // Update iframe embed snippet
   const iframeText = document.getElementById("embed-code-iframe");
   if (iframeText) {
-    const embedHeight = view === "tiny" ? "76" : (view === "compact" ? "340" : "520");
+    const embedHeight = view === "square" ? "150" : (view === "tiny" ? "76" : (view === "compact" ? "340" : "520"));
     iframeText.value = `<iframe src="${widgetUrl}" width="100%" height="${embedHeight}" style="border:none; border-radius:16px; overflow:hidden;" loading="lazy"></iframe>`;
   }
 

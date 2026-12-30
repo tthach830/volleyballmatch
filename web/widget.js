@@ -53,7 +53,7 @@
       iframe.src = `${baseUrl}widget.html?${params.toString()}`;
       iframe.title = 'Volleyball? Beach Weather Forecast';
       iframe.style.width = '100%';
-      iframe.style.height = view === 'tiny' ? '76px' : (view === 'compact' ? '320px' : '480px');
+      iframe.style.height = view === 'square' ? '150px' : (view === 'tiny' ? '76px' : (view === 'compact' ? '320px' : '480px'));
       iframe.style.border = 'none';
       iframe.style.borderRadius = '16px';
       iframe.style.overflow = 'hidden';

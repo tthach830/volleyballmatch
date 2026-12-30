@@ -5,7 +5,7 @@ public struct VolleyballWeatherView: View {
     @StateObject private var weatherService = WeatherService.shared
     
     @AppStorage("vb_quick_widget_beach") private var selectedCourt: String = "Harbor Beach"
-    @AppStorage("vb_current_weather_tiny") private var isCurrentWeatherTiny: Bool = false
+    @AppStorage("vb_current_weather_layout") private var currentWeatherLayout: String = "full"
     @State private var currentWeather: CurrentVolleyballWeather? = nil
     @State private var weeklyDays: [DailyVolleyballWeather] = []
     @State private var selectedDayIndex: Int = 0
@@ -310,19 +310,41 @@ public struct VolleyballWeatherView: View {
     }
     
     // MARK: - Current Weather Widget Card
+    private func currentWeatherLayoutPills(active: String) -> some View {
+        HStack(spacing: 4) {
+            ForEach([("full", "Full"), ("tiny", "Tiny"), ("square", "Square")], id: \.0) { mode, label in
+                let isSelected = active == mode
+                Button {
+                    withAnimation(.spring(response: 0.25)) {
+                        currentWeatherLayout = mode
+                    }
+                } label: {
+                    Text(label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(isSelected ? Color(red: 0.06, green: 0.09, blue: 0.16) : Color.white.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(isSelected ? Color.white.opacity(0.92) : Color.white.opacity(0.1))
+                        .cornerRadius(999)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+    
     private func currentWeatherWidgetCard(for current: CurrentVolleyballWeather) -> some View {
         let eval = criteria.evaluate(current: current)
         
-        if isCurrentWeatherTiny {
+        if currentWeatherLayout == "tiny" {
             return AnyView(
-                HStack(spacing: 14) {
-                    HStack(spacing: 16) {
+                HStack(spacing: 12) {
+                    HStack(spacing: 14) {
                         HStack(spacing: 5) {
                             Image(systemName: "thermometer.medium")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(.orange)
                             Text("\(current.tempF)°F")
-                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .font(.system(size: 19, weight: .black, design: .rounded))
                                 .foregroundColor(.white)
                         }
                         
@@ -332,32 +354,19 @@ public struct VolleyballWeatherView: View {
                         
                         HStack(spacing: 5) {
                             Image(systemName: "wind")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(.cyan)
                             Text("\(current.windMph) mph")
-                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .font(.system(size: 19, weight: .black, design: .rounded))
                                 .foregroundColor(.white)
                         }
                     }
                     
                     Spacer(minLength: 4)
                     
-                    Button {
-                        withAnimation(.spring(response: 0.25)) {
-                            isCurrentWeatherTiny = false
-                        }
-                    } label: {
-                        Text("Full")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(Color.white.opacity(0.85))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.1))
-                            .cornerRadius(999)
-                    }
-                    .buttonStyle(.plain)
+                    currentWeatherLayoutPills(active: "tiny")
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
                     LinearGradient(
@@ -369,6 +378,49 @@ public struct VolleyballWeatherView: View {
                 .cornerRadius(14)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+            )
+        }
+        
+        if currentWeatherLayout == "square" {
+            return AnyView(
+                VStack(spacing: 8) {
+                    HStack {
+                        Spacer()
+                        currentWeatherLayoutPills(active: "square")
+                    }
+                    
+                    HStack(alignment: .center, spacing: 16) {
+                        Text(current.conditionEmoji)
+                            .font(.system(size: 56))
+                        
+                        VStack(alignment: .center, spacing: 2) {
+                            Text("\(current.tempF)°F")
+                                .font(.system(size: 48, weight: .black, design: .rounded))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text("\(current.windMph) MPH")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundColor(Color.white.opacity(0.92))
+                                .tracking(0.5)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.11, green: 0.14, blue: 0.21), Color(red: 0.08, green: 0.10, blue: 0.15)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .cornerRadius(16)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
                         .stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
             )
@@ -395,7 +447,7 @@ public struct VolleyballWeatherView: View {
                 
                 Spacer(minLength: 6)
                 
-                HStack(spacing: 5) {
+                VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(eval.suitability.dotColor)
@@ -405,25 +457,12 @@ public struct VolleyballWeatherView: View {
                             .foregroundColor(eval.suitability.dotColor)
                     }
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3.5)
                     .background(eval.suitability.dotColor.opacity(0.16))
                     .cornerRadius(999)
                     .fixedSize(horizontal: true, vertical: false)
                     
-                    Button {
-                        withAnimation(.spring(response: 0.25)) {
-                            isCurrentWeatherTiny = true
-                        }
-                    } label: {
-                        Text("Tiny")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(Color.white.opacity(0.85))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.1))
-                            .cornerRadius(999)
-                    }
-                    .buttonStyle(.plain)
+                    currentWeatherLayoutPills(active: "full")
                 }
             }
             
@@ -1513,7 +1552,7 @@ public struct WidgetEmbedSheet: View {
     }
     
     private var iframeCode: String {
-        let height = selectedView == "tiny" ? "76" : (selectedView == "compact" ? "340" : "520")
+        let height = selectedView == "square" ? "150" : (selectedView == "tiny" ? "76" : (selectedView == "compact" ? "340" : "520"))
         let url = "\(baseUrl)/widget.html?beach=\(encodedCourt)&theme=\(selectedTheme)&view=\(selectedView)&minTemp=\(criteria.minTemp)&maxTemp=\(criteria.maxTemp)&maxWind=\(criteria.maxWind)&maxUv=\(String(format: "%.1f", criteria.maxUV))"
         return "<iframe src=\"\(url)\" width=\"100%\" height=\"\(height)\" style=\"border:none; border-radius:16px; overflow:hidden;\" loading=\"lazy\"></iframe>"
     }
@@ -1577,6 +1616,7 @@ public struct WidgetEmbedSheet: View {
                                 Text("Full").tag("full")
                                 Text("Compact").tag("compact")
                                 Text("Tiny").tag("tiny")
+                                Text("Square").tag("square")
                             }
                             .pickerStyle(.segmented)
                         }
