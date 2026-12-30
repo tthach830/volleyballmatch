@@ -193,6 +193,46 @@ extension VolleyballCriteria {
         }
     }
     
+    public func evaluate(current: CurrentVolleyballWeather) -> (suitability: VolleyballSuitability, label: String, tip: String) {
+        var issues: [String] = []
+        var warnings: [String] = []
+        
+        if current.windMph > maxWind + 3 {
+            issues.append("Too windy (\(current.windMph) mph)")
+        } else if current.windMph > maxWind {
+            warnings.append("Breezy (\(current.windMph) mph)")
+        }
+        
+        if current.tempF > maxTemp {
+            issues.append("Too hot (\(current.tempF)°F)")
+        } else if current.tempF < minTemp - 4 {
+            issues.append("Too cold (\(current.tempF)°F)")
+        } else if current.tempF < minTemp {
+            warnings.append("Chilly (\(current.tempF)°F)")
+        } else if current.tempF > maxTemp - 2 {
+            warnings.append("Warm (\(current.tempF)°F)")
+        }
+        
+        if current.uvIndex > maxUV + 2.5 {
+            issues.append("High UV (\(String(format: "%.1f", current.uvIndex)))")
+        } else if current.uvIndex > maxUV {
+            warnings.append("Moderate UV (\(String(format: "%.1f", current.uvIndex)))")
+        }
+        
+        let textLower = current.conditionText.lowercased()
+        if textLower.contains("rain") || textLower.contains("storm") {
+            issues.append("Rain")
+        }
+        
+        if !issues.isEmpty {
+            return (.poor, "Poor Now", issues.joined(separator: " • "))
+        } else if !warnings.isEmpty {
+            return (.fair, "Fair Now", warnings.joined(separator: " • "))
+        } else {
+            return (.good, "Great Now", "Prime conditions right now: Low wind drift, comfortable temp, crisp sets.")
+        }
+    }
+    
     public func calculateBestPlayingWindowDetails(daylightHours: [HourlyVolleyballWeather]) -> BestPlayingWindowInfo {
         guard !daylightHours.isEmpty else {
             return BestPlayingWindowInfo(windowText: "No Data", suitability: .poor, summaryText: "Unavailable", score: 0)
@@ -324,6 +364,64 @@ public struct HourlyVolleyballWeather: Identifiable, Codable, Hashable {
         self.waterTempF = waterTempF
         self.conditionEmoji = conditionEmoji
         self.conditionText = conditionText
+    }
+}
+
+public struct CurrentVolleyballWeather: Codable, Hashable {
+    public let courtLocation: String
+    public let tempF: Int
+    public let feelsLikeF: Int
+    public let windMph: Int
+    public let windGustsMph: Int
+    public let windDirectionLabel: String
+    public let humidityPct: Int
+    public let uvIndex: Double
+    public let precipProb: Int
+    public let precipInch: Double
+    public let waterTempF: Int?
+    public let conditionEmoji: String
+    public let conditionText: String
+    public let highTempF: Int
+    public let lowTempF: Int
+    public let observedAtLabel: String
+    public let isDay: Bool
+    
+    public init(
+        courtLocation: String,
+        tempF: Int,
+        feelsLikeF: Int,
+        windMph: Int,
+        windGustsMph: Int,
+        windDirectionLabel: String,
+        humidityPct: Int,
+        uvIndex: Double,
+        precipProb: Int,
+        precipInch: Double,
+        waterTempF: Int? = nil,
+        conditionEmoji: String,
+        conditionText: String,
+        highTempF: Int,
+        lowTempF: Int,
+        observedAtLabel: String,
+        isDay: Bool = true
+    ) {
+        self.courtLocation = courtLocation
+        self.tempF = tempF
+        self.feelsLikeF = feelsLikeF
+        self.windMph = windMph
+        self.windGustsMph = windGustsMph
+        self.windDirectionLabel = windDirectionLabel
+        self.humidityPct = humidityPct
+        self.uvIndex = uvIndex
+        self.precipProb = precipProb
+        self.precipInch = precipInch
+        self.waterTempF = waterTempF
+        self.conditionEmoji = conditionEmoji
+        self.conditionText = conditionText
+        self.highTempF = highTempF
+        self.lowTempF = lowTempF
+        self.observedAtLabel = observedAtLabel
+        self.isDay = isDay
     }
 }
 
@@ -478,6 +576,7 @@ public class WeatherService: ObservableObject {
     
     @Published public private(set) var cache: [String: BeachWeatherForecast] = [:]
     @Published public private(set) var weeklyCache: [String: [DailyVolleyballWeather]] = [:]
+    @Published public private(set) var currentCache: [String: CurrentVolleyballWeather] = [:]
     @Published public private(set) var customLocations: [CustomWeatherLocation] = []
     private var inFlightTasks: [String: Task<BeachWeatherForecast?, Never>] = [:]
     
@@ -804,17 +903,25 @@ public class WeatherService: ObservableObject {
     }
     
     public func fetchWeeklyForecast(for court: String) async -> [DailyVolleyballWeather] {
+        return await fetchWeatherBundle(for: court, forceRefresh: false).days
+    }
+    
+    public func fetchWeatherBundle(for court: String, forceRefresh: Bool = false) async -> (current: CurrentVolleyballWeather, days: [DailyVolleyballWeather]) {
         let cleanCourt = court.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let cached = weeklyCache[cleanCourt] {
-            return cached
+        if !forceRefresh,
+           let cachedDays = weeklyCache[cleanCourt],
+           let cachedCurrent = currentCache[cleanCourt] {
+            return (cachedCurrent, cachedDays)
         }
         
         let coords = Self.coordinates(for: court)
-        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(coords.lat)&longitude=\(coords.lon)&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7"
+        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(coords.lat)&longitude=\(coords.lon)&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7"
         let marineURLString = "https://marine-api.open-meteo.com/v1/marine?latitude=\(coords.lat)&longitude=\(coords.lon)&hourly=sea_surface_temperature&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
         
         guard let url = URL(string: urlString) else {
-            return fallbackWeeklyForecast(for: court)
+            let fallbackDays = fallbackWeeklyForecast(for: court)
+            let fallbackCurrent = fallbackCurrentWeather(for: court, days: fallbackDays)
+            return (fallbackCurrent, fallbackDays)
         }
         
         var marineDecoded: OpenMeteoMarineResponse? = nil
@@ -827,15 +934,138 @@ public class WeatherService: ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(from: url)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                return fallbackWeeklyForecast(for: court)
+                let fallbackDays = fallbackWeeklyForecast(for: court)
+                let fallbackCurrent = fallbackCurrentWeather(for: court, days: fallbackDays)
+                return (fallbackCurrent, fallbackDays)
             }
             let decoded = try JSONDecoder().decode(OpenMeteoResponse.self, from: data)
             let days = parseWeeklyForecast(from: decoded, court: court, coords: coords, marineResponse: marineDecoded)
+            let current = parseCurrentWeather(from: decoded, days: days, court: court, coords: coords, marineResponse: marineDecoded)
             weeklyCache[cleanCourt] = days
-            return days
+            currentCache[cleanCourt] = current
+            return (current, days)
         } catch {
-            return fallbackWeeklyForecast(for: court)
+            let fallbackDays = fallbackWeeklyForecast(for: court)
+            let fallbackCurrent = fallbackCurrentWeather(for: court, days: fallbackDays)
+            return (fallbackCurrent, fallbackDays)
         }
+    }
+    
+    private static func windDirectionCompass(degrees: Double?) -> String {
+        guard let degrees = degrees else { return "NW" }
+        let directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        let normalized = (degrees.truncatingRemainder(dividingBy: 360.0) + 360.0).truncatingRemainder(dividingBy: 360.0)
+        let idx = Int((normalized / 45.0).rounded()) % 8
+        return directions[idx]
+    }
+    
+    private func parseCurrentWeather(
+        from response: OpenMeteoResponse,
+        days: [DailyVolleyballWeather],
+        court: String,
+        coords: (lat: Double, lon: Double),
+        marineResponse: OpenMeteoMarineResponse?
+    ) -> CurrentVolleyballWeather {
+        guard let cur = response.current else {
+            return fallbackCurrentWeather(for: court, days: days)
+        }
+        
+        let showWaterTemp = Self.isNearBeachOrWaterSensor(coords: coords, marineResponse: marineResponse)
+        var marineTempMap: [String: Int] = [:]
+        if let mHourly = marineResponse?.hourly,
+           let mTimes = mHourly.time,
+           let mTemps = mHourly.sea_surface_temperature {
+            for (idx, tStr) in mTimes.enumerated() where idx < mTemps.count {
+                if let sst = mTemps[idx] {
+                    marineTempMap[tStr] = Int(sst.rounded())
+                }
+            }
+        }
+        let defaultCoastalWaterTemp = coords.lat <= 35.0 ? 64 : 59
+        
+        let targetHourKey: String = {
+            if let t = cur.time, t.count >= 13 {
+                return "\(t.prefix(13)):00"
+            }
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyy-MM-dd'T'HH:00"
+            fmt.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+            return fmt.string(from: Date())
+        }()
+        
+        var matchedUV: Double = 0.0
+        var matchedPrecipProb: Int = 0
+        if let h = response.hourly {
+            if let idx = h.time.firstIndex(of: targetHourKey) {
+                if idx < h.uv_index.count {
+                    matchedUV = h.uv_index[idx]
+                }
+                if let probs = h.precipitation_probability, idx < probs.count, let p = probs[idx] {
+                    matchedPrecipProb = p
+                }
+            }
+        }
+        
+        let code = cur.weather_code ?? 0
+        let (emoji, text) = weatherCodeInterpretation(code)
+        let isDay = (cur.is_day ?? 1) != 0
+        let tempF = Int((cur.temperature_2m ?? Double(days.first?.tempAvg ?? 68)).rounded())
+        let feelsLikeF = Int((cur.apparent_temperature ?? Double(tempF)).rounded())
+        let windMph = Int((cur.wind_speed_10m ?? 7.0).rounded())
+        let windGustsMph = Int((cur.wind_gusts_10m ?? Double(windMph)).rounded())
+        let windDir = Self.windDirectionCompass(degrees: cur.wind_direction_10m)
+        let humidityPct = Int((cur.relative_humidity_2m ?? 60.0).rounded())
+        let precipInch = cur.precipitation ?? 0.0
+        let waterTempF: Int? = showWaterTemp ? (marineTempMap[targetHourKey] ?? defaultCoastalWaterTemp) : nil
+        
+        let timeFmt = DateFormatter()
+        timeFmt.dateFormat = "h:mm a"
+        let observedLabel = "Updated \(timeFmt.string(from: Date()))"
+        
+        return CurrentVolleyballWeather(
+            courtLocation: court,
+            tempF: tempF,
+            feelsLikeF: feelsLikeF,
+            windMph: windMph,
+            windGustsMph: windGustsMph,
+            windDirectionLabel: windDir,
+            humidityPct: humidityPct,
+            uvIndex: matchedUV,
+            precipProb: matchedPrecipProb,
+            precipInch: precipInch,
+            waterTempF: waterTempF,
+            conditionEmoji: isDay ? emoji : (code <= 1 ? "🌙" : emoji),
+            conditionText: text,
+            highTempF: days.first?.tempMax ?? tempF,
+            lowTempF: days.first?.tempMin ?? tempF,
+            observedAtLabel: observedLabel,
+            isDay: isDay
+        )
+    }
+    
+    private func fallbackCurrentWeather(for court: String, days: [DailyVolleyballWeather]) -> CurrentVolleyballWeather {
+        let today = days.first
+        let timeFmt = DateFormatter()
+        timeFmt.dateFormat = "h:mm a"
+        return CurrentVolleyballWeather(
+            courtLocation: court,
+            tempF: today?.tempAvg ?? 68,
+            feelsLikeF: today?.tempAvg ?? 68,
+            windMph: today?.windMax ?? 8,
+            windGustsMph: (today?.windMax ?? 8) + 2,
+            windDirectionLabel: "NW",
+            humidityPct: 62,
+            uvIndex: today?.uvMax ?? 3.0,
+            precipProb: 0,
+            precipInch: 0.0,
+            waterTempF: nil,
+            conditionEmoji: today?.conditionEmoji ?? "🌤️",
+            conditionText: today?.conditionText ?? "Clear",
+            highTempF: today?.tempMax ?? 72,
+            lowTempF: today?.tempMin ?? 56,
+            observedAtLabel: "Updated \(timeFmt.string(from: Date()))",
+            isDay: true
+        )
     }
     
     private func parseWeeklyForecast(from response: OpenMeteoResponse, court: String, coords: (lat: Double, lon: Double), marineResponse: OpenMeteoMarineResponse?) -> [DailyVolleyballWeather] {
@@ -1166,8 +1396,22 @@ public class WeatherService: ObservableObject {
 
 // MARK: - Open-Meteo Decodable Schema
 fileprivate struct OpenMeteoResponse: Decodable {
+    let current: OpenMeteoCurrent?
     let hourly: OpenMeteoHourly?
     let daily: OpenMeteoDaily?
+}
+
+fileprivate struct OpenMeteoCurrent: Decodable {
+    let time: String?
+    let temperature_2m: Double?
+    let apparent_temperature: Double?
+    let relative_humidity_2m: Double?
+    let weather_code: Int?
+    let wind_speed_10m: Double?
+    let wind_gusts_10m: Double?
+    let wind_direction_10m: Double?
+    let precipitation: Double?
+    let is_day: Int?
 }
 
 fileprivate struct OpenMeteoDaily: Decodable {

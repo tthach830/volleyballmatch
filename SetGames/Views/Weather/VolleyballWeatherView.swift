@@ -5,6 +5,7 @@ public struct VolleyballWeatherView: View {
     @StateObject private var weatherService = WeatherService.shared
     
     @AppStorage("vb_quick_widget_beach") private var selectedCourt: String = "Harbor Beach"
+    @State private var currentWeather: CurrentVolleyballWeather? = nil
     @State private var weeklyDays: [DailyVolleyballWeather] = []
     @State private var selectedDayIndex: Int = 0
     @State private var selectedHourIndex: Int? = nil
@@ -56,6 +57,11 @@ public struct VolleyballWeatherView: View {
                             .frame(maxWidth: .infinity, minHeight: 120)
                             .foregroundColor(.secondary)
                     } else {
+                        // Live Current Weather Widget Card
+                        if let current = currentWeather {
+                            currentWeatherWidgetCard(for: current)
+                        }
+                        
                         // 7-Day Glanceable Best Times Forecast Card
                         glanceableWeeklyForecastCard
                         
@@ -92,7 +98,7 @@ public struct VolleyballWeatherView: View {
                         }
                         
                         Button {
-                            Task { await loadForecast() }
+                            Task { await loadForecast(forceRefresh: true) }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 14, weight: .semibold))
@@ -123,7 +129,7 @@ public struct VolleyballWeatherView: View {
                 await loadForecast()
             }
             .refreshable {
-                await loadForecast()
+                await loadForecast(forceRefresh: true)
             }
         }
     }
@@ -300,6 +306,135 @@ public struct VolleyballWeatherView: View {
                 }
             }
         }
+    }
+    
+    // MARK: - Current Weather Widget Card
+    private func currentWeatherWidgetCard(for current: CurrentVolleyballWeather) -> some View {
+        let eval = criteria.evaluate(current: current)
+        
+        return VStack(alignment: .leading, spacing: 10) {
+            // Top bar: live indicator + location + timestamp & suitability badge
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                        Text("CURRENT WEATHER • \(selectedCourt.uppercased())")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundColor(.cyan)
+                            .tracking(0.4)
+                            .lineLimit(1)
+                    }
+                    Text(current.observedAtLabel)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.55))
+                }
+                
+                Spacer(minLength: 6)
+                
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(eval.suitability.dotColor)
+                        .frame(width: 6, height: 6)
+                    Text(eval.label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(eval.suitability.dotColor)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(eval.suitability.dotColor.opacity(0.16))
+                .cornerRadius(999)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            
+            // Hero temp & condition row
+            HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(current.conditionEmoji)
+                        .font(.system(size: 38))
+                    Text("\(current.tempF)°F")
+                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                
+                Spacer(minLength: 4)
+                
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(current.conditionText)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("Feels like \(current.feelsLikeF)°F")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Color.white.opacity(0.75))
+                    Text("H: \(current.highTempF)°  L: \(current.lowTempF)°")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color.white.opacity(0.6))
+                }
+            }
+            
+            // Single-row live metric chips
+            HStack(spacing: 5) {
+                singleRowHourChip(
+                    icon: "wind",
+                    title: "\(current.windMph)mph",
+                    subtitle: current.windGustsMph > current.windMph + 3 ? "G\(current.windGustsMph) \(current.windDirectionLabel)" : current.windDirectionLabel,
+                    color: current.windMph > criteria.maxWind ? .red : .cyan
+                )
+                singleRowHourChip(
+                    icon: "sun.max.fill",
+                    title: "UV \(String(format: "%.1f", current.uvIndex))",
+                    subtitle: current.uvIndex <= criteria.maxUV ? "Safe" : "High",
+                    color: current.uvIndex > criteria.maxUV ? .red : .yellow
+                )
+                singleRowHourChip(
+                    icon: "drop.fill",
+                    title: "\(current.precipProb)%",
+                    subtitle: current.precipInch >= 0.01 ? String(format: "%.2f\"", current.precipInch) : (current.precipProb == 0 ? "Dry" : "Rain"),
+                    color: current.precipProb >= 40 ? .red : (current.precipProb >= 15 ? .yellow : .cyan)
+                )
+                singleRowHourChip(
+                    icon: "humidity.fill",
+                    title: "\(current.humidityPct)%",
+                    subtitle: "Humid",
+                    color: .blue
+                )
+                if let waterTemp = current.waterTempF {
+                    singleRowHourChip(
+                        icon: "water.waves",
+                        title: "\(waterTemp)°F",
+                        subtitle: "Water",
+                        color: .teal
+                    )
+                }
+            }
+            
+            // Tip line
+            HStack(spacing: 6) {
+                Text("🏐")
+                    .font(.system(size: 11))
+                Text(eval.tip)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color.white.opacity(0.88))
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.04))
+            .cornerRadius(8)
+        }
+        .padding(14)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.11, green: 0.14, blue: 0.21), Color(red: 0.08, green: 0.10, blue: 0.15)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .cornerRadius(16)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(eval.suitability.dotColor.opacity(0.35), lineWidth: 1)
+        )
     }
     
     // MARK: - 7-Day Glanceable Best Times Forecast Card
@@ -1254,11 +1389,12 @@ public struct VolleyballWeatherView: View {
     }
     
     // MARK: - Data Fetcher
-    private func loadForecast() async {
+    private func loadForecast(forceRefresh: Bool = false) async {
         isLoading = true
-        let days = await weatherService.fetchWeeklyForecast(for: selectedCourt)
+        let bundle = await weatherService.fetchWeatherBundle(for: selectedCourt, forceRefresh: forceRefresh)
         await MainActor.run {
-            self.weeklyDays = days
+            self.currentWeather = bundle.current
+            self.weeklyDays = bundle.days
             self.isLoading = false
         }
     }

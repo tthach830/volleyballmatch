@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.6";
+} from "./firebase-config.js?v=19.7";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -2245,13 +2245,14 @@ export const weatherService = {
       const stored = sessionStorage.getItem(`wb_weather_${cacheKey}`);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Date.now() - (parsed._fetchedAt || 0) < 30 * 60 * 1000) {
+        if (parsed.currentWeather && Date.now() - (parsed._fetchedAt || 0) < 10 * 60 * 1000) {
+          parsed.days.currentWeather = parsed.currentWeather;
           return parsed.days;
         }
       }
     } catch (_) {}
 
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code,precipitation_probability,precipitation&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timezone=auto&forecast_days=7`;
     const marineUrl = `https://marine-api.open-meteo.com/v1/marine?latitude=${coords.lat}&longitude=${coords.lon}&hourly=sea_surface_temperature&temperature_unit=fahrenheit&timezone=auto&forecast_days=7`;
 
     try {
@@ -2266,14 +2267,107 @@ export const weatherService = {
         marineData = await marineRes.json().catch(() => null);
       }
       const days = this.parseWeeklyResponse(data, court, coords, marineData);
+      const currentWeather = this.parseCurrentResponse(data, days, court, coords, marineData);
+      days.currentWeather = currentWeather;
       try {
-        sessionStorage.setItem(`wb_weather_${cacheKey}`, JSON.stringify({ days, _fetchedAt: Date.now() }));
+        sessionStorage.setItem(`wb_weather_${cacheKey}`, JSON.stringify({ days, currentWeather, _fetchedAt: Date.now() }));
       } catch (_) {}
       return days;
     } catch (err) {
       console.warn("Failed to fetch weekly forecast, using fallback:", err);
-      return this.getWeeklyFallback(court);
+      const days = this.getWeeklyFallback(court);
+      days.currentWeather = this.getCurrentFallback(court, days);
+      return days;
     }
+  },
+
+  windDirectionCompass(degrees) {
+    if (degrees === null || degrees === undefined || isNaN(degrees)) return "NW";
+    const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    const norm = ((Number(degrees) % 360) + 360) % 360;
+    return dirs[Math.round(norm / 45) % 8];
+  },
+
+  parseCurrentResponse(data, days, court, coords = null, marineData = null) {
+    const cur = data?.current;
+    if (!cur) return this.getCurrentFallback(court, days);
+
+    const resolvedCoords = coords || this.getCoordinates(court);
+    const showWaterTemp = this.isNearBeachOrSensor(resolvedCoords, marineData);
+    const marineTimes = marineData?.hourly?.time || [];
+    const marineTemps = marineData?.hourly?.sea_surface_temperature || [];
+    const marineMap = {};
+    for (let m = 0; m < marineTimes.length; m++) {
+      if (marineTemps[m] !== null && marineTemps[m] !== undefined && !isNaN(marineTemps[m])) {
+        marineMap[marineTimes[m]] = Math.round(marineTemps[m]);
+      }
+    }
+    const defaultCoastalWaterTemp = resolvedCoords.lat <= 35.0 ? 64 : 59;
+
+    const targetHourKey = (cur.time && cur.time.length >= 13)
+      ? `${cur.time.slice(0, 13)}:00`
+      : "";
+    const hourly = data?.hourly || {};
+    const hTimes = hourly.time || [];
+    const hIdx = targetHourKey ? hTimes.indexOf(targetHourKey) : -1;
+    const uvIndex = hIdx >= 0 ? Math.round((hourly.uv_index?.[hIdx] ?? 0) * 10) / 10 : 0;
+    const precipProb = hIdx >= 0 ? Math.round(hourly.precipitation_probability?.[hIdx] ?? 0) : 0;
+
+    const code = cur.weather_code ?? 0;
+    const { emoji, text } = this.interpretWeatherCode(code);
+    const isDay = (cur.is_day ?? 1) !== 0;
+    const tempF = Math.round(cur.temperature_2m ?? days?.[0]?.tempAvg ?? 68);
+    const feelsLikeF = Math.round(cur.apparent_temperature ?? tempF);
+    const windMph = Math.round(cur.wind_speed_10m ?? 7);
+    const windGustsMph = Math.round(cur.wind_gusts_10m ?? windMph);
+    const windDirectionLabel = this.windDirectionCompass(cur.wind_direction_10m);
+    const humidityPct = Math.round(cur.relative_humidity_2m ?? 62);
+    const precipInch = Math.round((cur.precipitation ?? 0) * 100) / 100;
+    const waterTempF = showWaterTemp ? (marineMap[targetHourKey] ?? defaultCoastalWaterTemp) : null;
+    const observedAtLabel = `Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+
+    return {
+      courtLocation: court,
+      tempF,
+      feelsLikeF,
+      windMph,
+      windGustsMph,
+      windDirectionLabel,
+      humidityPct,
+      uvIndex,
+      precipProb,
+      precipInch,
+      waterTempF,
+      conditionEmoji: isDay ? emoji : (code <= 1 ? "🌙" : emoji),
+      conditionText: text,
+      highTempF: days?.[0]?.tempMax ?? tempF,
+      lowTempF: days?.[0]?.tempMin ?? tempF,
+      observedAtLabel,
+      isDay
+    };
+  },
+
+  getCurrentFallback(court, days) {
+    const today = days?.[0];
+    return {
+      courtLocation: court,
+      tempF: today?.tempAvg ?? 68,
+      feelsLikeF: today?.tempAvg ?? 68,
+      windMph: today?.windMax ?? 8,
+      windGustsMph: (today?.windMax ?? 8) + 2,
+      windDirectionLabel: "NW",
+      humidityPct: 62,
+      uvIndex: today?.uvMax ?? 3.0,
+      precipProb: 0,
+      precipInch: 0,
+      waterTempF: null,
+      conditionEmoji: today?.conditionEmoji ?? "🌤️",
+      conditionText: today?.conditionText ?? "Clear",
+      highTempF: today?.tempMax ?? 72,
+      lowTempF: today?.tempMin ?? 56,
+      observedAtLabel: `Updated ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`,
+      isDay: true
+    };
   },
 
   formatTimeLabel(isoStr, fallback = "7:00 AM") {
@@ -2994,6 +3088,7 @@ window.updateVolleyballCriteriaFromUI = function() {
   syncVolleyballCriteriaToUI();
 
   if (window.currentVolleyballWeeklyData && window.currentVolleyballWeeklyData.length > 0) {
+    renderVolleyballCurrentWeatherCard(window.currentVolleyballWeeklyData.currentWeather);
     renderVolleyballChart(window.currentVolleyballWeeklyData);
     renderVolleyballDaysList(window.currentVolleyballWeeklyData);
     updateVolleyballOverallPill(window.currentVolleyballWeeklyData);
@@ -3013,6 +3108,7 @@ window.resetVolleyballCriteria = function() {
   syncVolleyballCriteriaToUI();
 
   if (window.currentVolleyballWeeklyData && window.currentVolleyballWeeklyData.length > 0) {
+    renderVolleyballCurrentWeatherCard(window.currentVolleyballWeeklyData.currentWeather);
     renderVolleyballChart(window.currentVolleyballWeeklyData);
     renderVolleyballDaysList(window.currentVolleyballWeeklyData);
     updateVolleyballOverallPill(window.currentVolleyballWeeklyData);
@@ -3346,6 +3442,94 @@ export function updateVolleyballOverallPill(days) {
   }
 }
 
+export function renderVolleyballCurrentWeatherCard(current, criteria = window.volleyballCriteria) {
+  const container = document.getElementById("vb-current-weather-card");
+  if (!container) return;
+  if (!current) {
+    container.innerHTML = "";
+    return;
+  }
+
+  const evalRes = evaluateHourlySuitability({
+    temp: current.tempF,
+    windMph: current.windMph,
+    uvIndex: current.uvIndex,
+    conditionText: current.conditionText
+  }, criteria);
+
+  const badgeLabel = evalRes.status === "green" ? "Great Now" : (evalRes.status === "yellow" ? "Fair Now" : "Poor Now");
+  const badgeColor = evalRes.status === "green" ? "#4ade80" : (evalRes.status === "yellow" ? "#facc15" : "#f87171");
+  const badgeBg = evalRes.status === "green" ? "rgba(34, 197, 94, 0.16)" : (evalRes.status === "yellow" ? "rgba(234, 179, 8, 0.16)" : "rgba(239, 68, 68, 0.16)");
+  const borderColor = evalRes.status === "green" ? "rgba(74, 222, 128, 0.35)" : (evalRes.status === "yellow" ? "rgba(250, 204, 21, 0.35)" : "rgba(248, 113, 113, 0.35)");
+
+  const windSub = current.windGustsMph > current.windMph + 3 ? `G${current.windGustsMph} ${current.windDirectionLabel}` : current.windDirectionLabel;
+  const windClass = current.windMph <= criteria.maxWind ? "ok" : (current.windMph <= criteria.maxWind + 3 ? "warn" : "bad");
+  const uvClass = current.uvIndex <= criteria.maxUV ? "ok" : "warn";
+  const precipProb = current.precipProb ?? 0;
+  const precipInch = current.precipInch ?? 0;
+  const precipClass = precipProb >= 40 ? "bad" : (precipProb >= 15 ? "warn" : "ok");
+  const precipText = precipInch >= 0.01 ? `${precipProb}% (${precipInch.toFixed(2)}")` : `${precipProb}%`;
+  const hasWaterTemp = current.waterTempF !== null && current.waterTempF !== undefined;
+
+  container.innerHTML = `
+    <div style="padding: 14px; border-radius: 16px; background: linear-gradient(135deg, #1c2436 0%, #141926 100%); border: 1px solid ${borderColor};">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 900; letter-spacing: 0.4px; color: #38bdf8; text-transform: uppercase;">
+            <span style="width: 7px; height: 7px; border-radius: 50%; background: #22c55e; display: inline-block;"></span>
+            <span>CURRENT WEATHER • ${current.courtLocation}</span>
+          </div>
+          <div style="font-size: 10px; color: rgba(255,255,255,0.55); margin-top: 2px;">${current.observedAtLabel}</div>
+        </div>
+        <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; color: ${badgeColor}; background: ${badgeBg}; padding: 4px 10px; border-radius: 999px; white-space: nowrap;">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: ${badgeColor}; display: inline-block;"></span>
+          ${badgeLabel}
+        </span>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 38px; line-height: 1;">${current.conditionEmoji}</span>
+          <span style="font-size: 40px; font-weight: 900; color: #ffffff; line-height: 1;">${current.tempF}°F</span>
+        </div>
+        <div style="text-align: right;">
+          <div style="font-size: 14px; font-weight: 800; color: #ffffff;">${current.conditionText}</div>
+          <div style="font-size: 11px; color: rgba(255,255,255,0.75); margin-top: 2px;">Feels like ${current.feelsLikeF}°F</div>
+          <div style="font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.6); margin-top: 1px;">H: ${current.highTempF}° &nbsp; L: ${current.lowTempF}°</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(${hasWaterTemp ? 5 : 4}, minmax(0, 1fr)); gap: 5px; width: 100%; margin-bottom: 10px;">
+        <span class="vb-metric-chip ${windClass}" style="justify-content: center; flex-direction: column; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; line-height: 1.2;">
+          <span>💨 <b>${current.windMph}mph</b></span>
+          <span style="font-size: 9px; opacity: 0.72;">${windSub}</span>
+        </span>
+        <span class="vb-metric-chip ${uvClass}" style="justify-content: center; flex-direction: column; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; line-height: 1.2;">
+          <span>☀️ <b>UV ${current.uvIndex}</b></span>
+          <span style="font-size: 9px; opacity: 0.72;">${current.uvIndex <= criteria.maxUV ? "Safe" : "High"}</span>
+        </span>
+        <span class="vb-metric-chip ${precipClass}" style="justify-content: center; flex-direction: column; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; line-height: 1.2;">
+          <span>💧 <b>${precipText}</b></span>
+          <span style="font-size: 9px; opacity: 0.72;">${precipProb === 0 ? "Dry" : "Rain"}</span>
+        </span>
+        <span class="vb-metric-chip ok" style="justify-content: center; flex-direction: column; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; line-height: 1.2;">
+          <span>💦 <b>${current.humidityPct}%</b></span>
+          <span style="font-size: 9px; opacity: 0.72;">Humid</span>
+        </span>
+        ${hasWaterTemp ? `
+        <span class="vb-metric-chip ok" style="justify-content: center; flex-direction: column; padding: 6px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; line-height: 1.2; color: #5eead4; border-color: rgba(45, 212, 191, 0.35); background: rgba(20, 184, 166, 0.14);">
+          <span>🌊 <b>${current.waterTempF}°F</b></span>
+          <span style="font-size: 9px; opacity: 0.8;">Water</span>
+        </span>` : ""}
+      </div>
+
+      <div style="font-size: 11px; color: rgba(255,255,255,0.88); padding: 7px 10px; border-radius: 8px; background: rgba(255,255,255,0.04);">
+        🏐 ${evalRes.tip}
+      </div>
+    </div>
+  `;
+}
+
 window.renderVolleyballTab = async function() {
   loadVolleyballCriteria();
   syncVolleyballCriteriaToUI();
@@ -3368,6 +3552,7 @@ window.renderVolleyballTab = async function() {
   const days = await weatherService.getWeeklyForecast(selectedBeach);
   window.currentVolleyballWeeklyData = days;
 
+  renderVolleyballCurrentWeatherCard(days.currentWeather);
   renderVolleyballGlanceableCard(days);
   renderVolleyballDaysList(days);
   updateVolleyballOverallPill(days);
@@ -3754,6 +3939,7 @@ window.applySmartForecastCriteria = function() {
   syncVolleyballCriteriaToUI();
 
   if (window.currentVolleyballWeeklyData && window.currentVolleyballWeeklyData.length > 0) {
+    renderVolleyballCurrentWeatherCard(window.currentVolleyballWeeklyData.currentWeather);
     renderVolleyballChart(window.currentVolleyballWeeklyData);
     renderVolleyballDaysList(window.currentVolleyballWeeklyData);
     updateVolleyballOverallPill(window.currentVolleyballWeeklyData);
