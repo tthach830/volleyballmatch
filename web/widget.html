@@ -30,6 +30,39 @@
       --track-fill: linear-gradient(180deg, #ea580c 0%, #0284c7 100%);
     }
 
+    body.view-tiny {
+      padding: 6px;
+    }
+
+    .tiny-card {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 12px 18px;
+      border-radius: 14px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .tiny-metric {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tiny-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--card-border);
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
@@ -502,7 +535,7 @@
       const params = new URLSearchParams(window.location.search);
       const beachName = params.get('beach') || params.get('court') || 'Main Beach';
       const theme = params.get('theme') || 'dark';
-      const view = params.get('view') || 'full'; // 'full' or 'compact'
+      const view = params.get('view') || 'full'; // 'full', 'compact', or 'tiny'
       const minTemp = Number(params.get('minTemp')) || 60;
       const maxTemp = Number(params.get('maxTemp')) || 80;
       const maxWind = Number(params.get('maxWind')) || 10;
@@ -510,6 +543,9 @@
 
       if (theme === 'light') {
         document.body.classList.add('theme-light');
+      }
+      if (view === 'tiny') {
+        document.body.classList.add('view-tiny');
       }
 
       const criteria = { minTemp, maxTemp, maxWind, maxUV: maxUv };
@@ -631,11 +667,12 @@
       }
 
       let weeklyData = [];
+      let currentData = null;
       let selectedDayIdx = 0;
       let selectedHourIdx = null;
 
       async function fetchForecast() {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${selectedCoords.lat}&longitude=${selectedCoords.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${selectedCoords.lat}&longitude=${selectedCoords.lon}&current=temperature_2m,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,wind_speed_10m_max,sunrise,sunset&hourly=temperature_2m,uv_index,wind_speed_10m,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
         
         try {
           const res = await fetch(url);
@@ -643,6 +680,14 @@
           const data = await res.json();
           const daily = data.daily || {};
           const hourly = data.hourly || {};
+          if (data.current && (data.current.temperature_2m !== undefined || data.current.wind_speed_10m !== undefined)) {
+            currentData = {
+              tempF: Math.round(data.current.temperature_2m ?? daily.temperature_2m_max?.[0] ?? 72),
+              windMph: Math.round(data.current.wind_speed_10m ?? daily.wind_speed_10m_max?.[0] ?? 8)
+            };
+          } else {
+            currentData = null;
+          }
           const hTimes = hourly.time || [];
           const dates = daily.time || [];
           const days = [];
@@ -761,6 +806,28 @@
       function render() {
         const app = document.getElementById('widget-app');
         if (!weeklyData || weeklyData.length === 0) return;
+
+        if (view === 'tiny') {
+          const fallbackDay = weeklyData[0] || {};
+          const tempF = currentData ? currentData.tempF : (fallbackDay.tempMax ?? 72);
+          const windMph = currentData ? currentData.windMph : (fallbackDay.windMax ?? 8);
+          app.innerHTML = `
+            <div class="tiny-card">
+              <span class="tiny-metric">🌡️ <span>${tempF}°F</span></span>
+              <span class="tiny-divider"></span>
+              <span class="tiny-metric">💨 <span>${windMph} mph</span></span>
+            </div>
+          `;
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({
+                type: 'setgames-widget-resize',
+                height: document.body.scrollHeight
+              }, '*');
+            }
+          } catch (e) {}
+          return;
+        }
 
         const currentDay = weeklyData[selectedDayIdx] || weeklyData[0];
         const evalCurrent = evaluateSuitability(currentDay);

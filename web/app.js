@@ -16,7 +16,7 @@ import {
   subscribeToCommunities,
   trackEvent,
   setUserAnalyticsIdentity
-} from "./firebase-config.js?v=19.7";
+} from "./firebase-config.js?v=19.8";
 
 window.saveGameToFirestore = saveGameToFirestore;
 window.deleteGameFromFirestore = deleteGameFromFirestore;
@@ -3442,11 +3442,40 @@ export function updateVolleyballOverallPill(days) {
   }
 }
 
+window.toggleCurrentWeatherTinyLayout = function() {
+  try {
+    const next = localStorage.getItem("vb_current_weather_tiny") !== "true";
+    localStorage.setItem("vb_current_weather_tiny", next ? "true" : "false");
+  } catch (_) {}
+  if (window.currentVolleyballWeeklyData?.currentWeather) {
+    renderVolleyballCurrentWeatherCard(window.currentVolleyballWeeklyData.currentWeather);
+  }
+};
+
 export function renderVolleyballCurrentWeatherCard(current, criteria = window.volleyballCriteria) {
   const container = document.getElementById("vb-current-weather-card");
   if (!container) return;
   if (!current) {
     container.innerHTML = "";
+    return;
+  }
+
+  let isTiny = false;
+  try {
+    isTiny = localStorage.getItem("vb_current_weather_tiny") === "true";
+  } catch (_) {}
+
+  if (isTiny) {
+    container.innerHTML = `
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 14px; background: linear-gradient(135deg, #1c2436 0%, #141926 100%); border: 1px solid rgba(255,255,255,0.12);">
+        <div style="display: flex; align-items: center; gap: 16px; font-size: 19px; font-weight: 900; color: #ffffff; line-height: 1; white-space: nowrap;">
+          <span>🌡️ ${current.tempF}°F</span>
+          <span style="width: 1px; height: 18px; background: rgba(255,255,255,0.16); display: inline-block;"></span>
+          <span>💨 ${current.windMph} mph</span>
+        </div>
+        <button type="button" onclick="window.toggleCurrentWeatherTinyLayout()" style="padding: 4px 9px; font-size: 10.5px; font-weight: 800; color: #cbd5e1; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; cursor: pointer;">Full</button>
+      </div>
+    `;
     return;
   }
 
@@ -3481,10 +3510,13 @@ export function renderVolleyballCurrentWeatherCard(current, criteria = window.vo
           </div>
           <div style="font-size: 10px; color: rgba(255,255,255,0.55); margin-top: 2px;">${current.observedAtLabel}</div>
         </div>
-        <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; color: ${badgeColor}; background: ${badgeBg}; padding: 4px 10px; border-radius: 999px; white-space: nowrap;">
-          <span style="width: 6px; height: 6px; border-radius: 50%; background: ${badgeColor}; display: inline-block;"></span>
-          ${badgeLabel}
-        </span>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; color: ${badgeColor}; background: ${badgeBg}; padding: 4px 10px; border-radius: 999px; white-space: nowrap;">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: ${badgeColor}; display: inline-block;"></span>
+            ${badgeLabel}
+          </span>
+          <button type="button" onclick="window.toggleCurrentWeatherTinyLayout()" style="padding: 4px 8px; font-size: 10px; font-weight: 800; color: #cbd5e1; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; cursor: pointer;">Tiny</button>
+        </div>
       </div>
 
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px;">
@@ -3620,13 +3652,14 @@ window.updateEmbedCodePreview = function() {
   const iframePreview = document.getElementById("embed-live-iframe");
   if (iframePreview) {
     iframePreview.src = `widget.html?${queryParams.toString()}`;
-    iframePreview.style.height = view === "compact" ? "320px" : "380px";
+    iframePreview.style.height = view === "tiny" ? "84px" : (view === "compact" ? "320px" : "380px");
   }
 
   // Update iframe embed snippet
   const iframeText = document.getElementById("embed-code-iframe");
   if (iframeText) {
-    iframeText.value = `<iframe src="${widgetUrl}" width="100%" height="${view === 'compact' ? '340' : '520'}" style="border:none; border-radius:16px; overflow:hidden;" loading="lazy"></iframe>`;
+    const embedHeight = view === "tiny" ? "76" : (view === "compact" ? "340" : "520");
+    iframeText.value = `<iframe src="${widgetUrl}" width="100%" height="${embedHeight}" style="border:none; border-radius:16px; overflow:hidden;" loading="lazy"></iframe>`;
   }
 
   // Update script embed snippet
